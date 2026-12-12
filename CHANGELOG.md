@@ -1,5 +1,11 @@
 # notarize-mcp
 
+## 2.0.1
+
+### Patch Changes
+
+- [#34](https://github.com/krishchow/notarize/pull/34) [`9438e78`](https://github.com/krishchow/notarize/commit/9438e7869b770e4be63fa80179a5eeaa09cd0eb9) Thanks [@krishchow](https://github.com/krishchow)! - Add direct Apple setup links, catch mismatched API key downloads, and report when macOS cannot use an installed signing identity.
+
 ## 2.0.0
 
 ### Major Changes
