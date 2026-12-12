@@ -30,7 +30,7 @@ export function parseFindIdentity(text: string): KeychainIdentity[] {
     const rec: KeychainIdentity = existing ?? {
       sha1,
       name,
-      valid: !reason,
+      valid: section !== "matching" && !reason,
       invalidReason: reason,
       type: type?.id,
       typeName: type?.portalName,
@@ -41,6 +41,7 @@ export function parseFindIdentity(text: string): KeychainIdentity[] {
       rec.invalidReason = reason;
     } else if (section === "valid") {
       rec.valid = true;
+      rec.invalidReason = undefined;
     }
     byHash.set(sha1, rec);
   }

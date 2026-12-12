@@ -235,6 +235,22 @@ describe("setup.mjs", () => {
     }
   });
 
+  it("infers a downloaded key ID and rejects a conflicting explicit ID", async () => {
+    const { home, env } = await sandbox();
+    const download = writeKey(join(home, "Downloads", `AuthKey_${KEY_ID} (1).p8`));
+    const args = ["--issuer-id", ISSUER, "--p8", download];
+
+    const plan = await run(["plan", ...args], env);
+    expect(plan.code).toBe(0);
+    expect(plan.json.actions?.[0]?.path).toContain(`AuthKey_${KEY_ID}.p8`);
+
+    const before = await snapshot(home);
+    const mismatch = await run(["apply", ...args, "--key-id", "OTHER12345"], env);
+    expect(mismatch.code).toBe(2);
+    expect(mismatch.json.error).toContain(`filename identifies Key ID ${KEY_ID}`);
+    expect(await snapshot(home)).toEqual(before);
+  });
+
   it("plan changes nothing; apply installs the key, shell block and profile, and is idempotent", async () => {
     const { home, configDir, env } = await sandbox();
     const download = writeKey(join(home, "Downloads", `AuthKey_${KEY_ID}.p8`), ecPem(), 0o644);

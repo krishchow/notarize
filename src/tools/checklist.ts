@@ -249,21 +249,30 @@ export async function buildChecklist(
     const ascTypes = role.alternatives.flatMap((a) => certType(a).ascTypes);
     const inPortal = portalCerts.filter((c) => ascTypes.includes(String(c.attributes?.certificateType)));
     const isDevId = role.alternatives[0].startsWith("developer-id");
+    const invalidLocal = identities.some(
+      (identity) =>
+        !identity.valid &&
+        role.alternatives.some((type) => type === identity.type) &&
+        (!teamId || identity.teamId === teamId),
+    );
+    const create = isDevId
+      ? `Account Holder: keychain action=create_csr → open https://developer.apple.com/account/resources/certificates/add → choose ${typeNames} → upload the CSR → download the .cer → keychain action=import_certificate.`
+      : `keychain create_csr → asc_certificates action=create certificate_type=${ascTypes[0]} key_name=<name> (or let Xcode create it: xcode archive with allow_provisioning_updates).`;
     const status: ItemStatus = role.when ? "warn" : ctx.platform.isMac ? "missing" : "unknown";
     add({
       id: `cert-${role.alternatives[0]}`,
       title: `Certificate: ${typeNames}${role.when ? ` (${role.when})` : ""}`,
       status,
-      detail: inPortal.length
-        ? `${inPortal.length} exist in the portal but none is usable in this keychain (the private key lives on the Mac that created it).`
-        : "None in this keychain.",
-      fix: inPortal.length
-        ? "Import the .p12 from the Mac/person that created it (keychain import_p12), or create a new one (keychain create_csr → asc_certificates create)."
-        : isDevId
-          ? "Account Holder: keychain create_csr, then developer.apple.com → Certificates → + → " +
-            typeNames +
-            " → upload CSR → keychain import_certificate."
-          : `keychain create_csr → asc_certificates action=create certificate_type=${ascTypes[0]} key_name=<name> (or let Xcode create it: xcode archive with allow_provisioning_updates).`,
+      detail: invalidLocal
+        ? "A matching certificate and private key are present, but macOS does not consider the identity valid."
+        : inPortal.length
+          ? `${inPortal.length} exist in the portal but none is usable in this keychain.`
+          : "None in this keychain.",
+      fix: invalidLocal
+        ? "Run signing_identities to check validity and expiry. For a missing Apple intermediate, run keychain action=install_intermediates, then verify the identity again."
+        : inPortal.length
+          ? `Import an existing .p12 with keychain action=import_p12, or create a new certificate. ${create}`
+          : create,
     });
   }
   if (ctx.platform.isMac && identities.length) {

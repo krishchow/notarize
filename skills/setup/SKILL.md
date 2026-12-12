@@ -49,14 +49,14 @@ Exit codes: `0` means ready, or the plan was computed; `1` means not ready; `2` 
 
 ### Flow
 1. Run `check`. If `ready` is true and there are no warnings you care about, say so in one line and run `check --online` before Apple account changes. A sandbox DNS/keychain-access failure is not evidence of a revoked key or stale keychain profile: validate with the required host permissions before replacing credentials.
-2. If `resolved.discoveredKeys` is present, a key is **already installed**: the Key ID is in its filename. Confirm with the user that it is the key to use (if there are several, ask which), ask only for the **Issuer ID** and **Team ID** (with where to find them), and go to step 4 with `--key-id <ID>` and no `--p8`. Don't search other folders (like `~/Downloads`) yourself: the script already looks in every folder the tools read keys from (listed under "Resolution order" below), and asking the user for the path is more reliable than guessing.
+2. If `resolved.discoveredKeys` is present, a key is **already installed**: the Key ID is in its filename. Confirm with the user that it is the key to use (if there are several, ask which), ask only for the **Issuer ID** and **Team ID** (with where to find them), and go to step 4 with `--key-id <ID>` and no `--p8`. When the user points to a folder such as `~/Downloads`, look for matching `AuthKey_*.p8` filenames in that folder. Confirm which key to use if the filename and supplied Key ID differ or multiple files could match.
 3. Otherwise, if `asc_key_id` or `p8_path` fails, the user must create a key. That step is manual:
-   1. Open App Store Connect → Users and Access → Integrations → App Store Connect API → **Team Keys** → **+**.
+   1. Open [App Store Connect API → Team Keys](https://appstoreconnect.apple.com/access/integrations/api) and click **+**.
    2. Give the key the **Admin** role. App Manager covers most store and TestFlight tasks.
    3. Download the `.p8`. **It can be downloaded only once.**
    4. Bring back the **Key ID** (from the key's row), the **Issuer ID** (shown above the table) and the path of the downloaded file.
 
-   The **Team ID** is at developer.apple.com → Account → Membership details.
+   The **Team ID** is in **Membership details** on the [Apple Developer account page](https://developer.apple.com/account/). Give the user both direct links in the same message. If the selected download has Apple’s standard `AuthKey_<ID>.p8` filename, the script can derive the Key ID from `--p8`. It refuses a conflicting explicit Key ID.
 4. Run `plan` with those values and show the user the `actions` in plain words. They are:
    - copy the `.p8` to `~/.appstoreconnect/private_keys/` and set it to mode 600 (skipped when it is already there);
    - add a marked block to `~/.zshrc`;
@@ -101,6 +101,12 @@ Ask once: **"Will a script, fastlane lane or Makefile run `notarytool` itself?"*
 4. Tell the user the name to use, e.g. `NOTARY_PROFILE=<name>` / `xcrun notarytool submit … --keychain-profile <name>`. With fastlane, prefer the API key directly where the action supports it (see the apple-distribution `fastlane` guide).
 
 The keychain copy doesn't follow key rotation: after revoking or replacing the API key, run step 2 again with the same name. `check --online` reports a stale profile as a `notary_profile` warning.
+
+## Developer ID certificate for direct Mac distribution
+
+Use `distribution_checklist target=mac-developer-id` to see whether a usable signing identity is already installed. If you need a new one, generate a local signing request with `keychain action=create_csr`. Give the Account Holder the exact CSR path and the [Add Certificate page](https://developer.apple.com/account/resources/certificates/add). Choose **Developer ID Application**, select **G2 Sub-CA** if prompted, upload the CSR, and download the certificate. Apple issues Developer ID certificates through the portal or Xcode.
+
+When the user gives you the download path or folder, use the downloaded `.cer` with `keychain action=import_certificate` and the CSR’s key name. Verify the imported identity with `signing_identities`. If macOS lists the identity as invalid and the checklist reports missing Apple intermediates, use the confirmation flow for `keychain action=install_intermediates` and recheck.
 
 ## Part 2: project metadata (MCP tools + your editor)
 

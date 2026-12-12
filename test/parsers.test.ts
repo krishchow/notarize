@@ -78,6 +78,18 @@ describe("security", () => {
     expect(duplicateNames(ids)).toEqual(["Developer ID Application: Example Corp (ABCDE12345)"]);
   });
 
+  it("does not count an identity omitted from the valid list", () => {
+    const output = [
+      "Policy: Code Signing",
+      "  Matching identities",
+      '  1) 1111111111111111111111111111111111111111 "Developer ID Application: Example (ABCDE12345)"',
+      "     1 identities found",
+      "  Valid identities only",
+      "     0 valid identities found",
+    ].join("\n");
+    expect(parseFindIdentity(output)).toMatchObject([{ valid: false }]);
+  });
+
   it("parses find-certificate -Z output", () => {
     const out = parseFindCertificateZ(
       'SHA-256 hash: AB\nSHA-1 hash: 1111111111111111111111111111111111111111\nkeychain: "/x"\nattributes:\n    "labl"<blob>="Developer ID Application: X (ABCDE12345)"\n',
