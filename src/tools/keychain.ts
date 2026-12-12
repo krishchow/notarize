@@ -180,8 +180,8 @@ export const keychainTool = defineTool({
             summary: `Created key ${keyPath} and CSR ${csrPath}.`,
             data: { keyName: name, keyPath, csrPath, csrPem: csr },
             next_steps: [
-              `asc_certificates action=create certificate_type=<DISTRIBUTION|DEVELOPMENT|MAC_INSTALLER_DISTRIBUTION|DEVELOPER_ID_APPLICATION_G2> csr_path=${csrPath} key_name=${name}`,
-              "Developer ID certificates usually require the Account Holder in the web portal: developer.apple.com/account/resources/certificates/add → upload this .csr → download the .cer → keychain action=import_certificate",
+              `asc_certificates action=create certificate_type=<DISTRIBUTION|DEVELOPMENT|MAC_INSTALLER_DISTRIBUTION> csr_path=${csrPath} key_name=${name}`,
+              `For Developer ID, the Account Holder opens https://developer.apple.com/account/resources/certificates/add, selects Developer ID Application (G2 Sub-CA if offered), uploads ${csrPath}, and downloads the .cer. Then run keychain action=import_certificate key_name=${name} certificate_path=<downloaded .cer>.`,
             ],
           };
         },

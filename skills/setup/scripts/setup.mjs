@@ -34,7 +34,7 @@ const BLOCK_START = "# >>> notarize setup >>>";
 const BLOCK_END = "# <<< notarize setup <<<";
 const ASC_BASE_URL = process.env.NOTARIZE_SETUP_ASC_BASE_URL || "https://api.appstoreconnect.apple.com";
 const CREATE_KEY_FIX =
-  "Create a Team key: App Store Connect → Users and Access → Integrations → App Store Connect API → Team Keys → + (role Admin or App Manager); download the .p8 (only once), then run `setup.mjs plan --key-id … --issuer-id … --p8 <path>`.";
+  "Create a Team key at https://appstoreconnect.apple.com/access/integrations/api → Team Keys → + (role Admin or App Manager); download the .p8 (only once), then run `setup.mjs plan --key-id … --issuer-id … --p8 <path>`.";
 
 class UsageError extends Error {}
 
@@ -524,7 +524,7 @@ async function runChecks(ctx, flags) {
           "team_id",
           "warn",
           "No Team ID saved; archives and checklists will ask for it.",
-          "Find it at developer.apple.com → Account → Membership details, then run `setup.mjs apply --team-id <ID>`.",
+          "Find it at https://developer.apple.com/account/ → Membership details, then run `setup.mjs apply --team-id <ID>`.",
         )
       : TEAM_ID_RE.test(teamId)
         ? check("team_id", "ok", `Team ID ${teamId}`)
@@ -658,7 +658,15 @@ async function onlineCheck(keyId, issuerId, key) {
 
 function planActions(ctx, flags) {
   const r = resolveCredentials(ctx, flags.profile);
-  let keyId = flags["key-id"] ?? r.keyId;
+  const filenameKeyId = flags.p8
+    ? /^AuthKey_([A-Z0-9]{10})(?: ?\(\d+\))?\.p8$/.exec(basename(flags.p8))?.[1]
+    : undefined;
+  if (flags["key-id"] && filenameKeyId && flags["key-id"] !== filenameKeyId) {
+    throw new UsageError(
+      `The .p8 filename identifies Key ID ${filenameKeyId}, but --key-id is ${flags["key-id"]}. Use the matching .p8 or confirm the Key ID from its row in App Store Connect.`,
+    );
+  }
+  let keyId = flags["key-id"] ?? filenameKeyId ?? r.keyId;
   const issuerId = flags["issuer-id"] ?? r.issuerId;
   let inferred;
   if (!keyId && !flags.p8) {
