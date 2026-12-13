@@ -9,7 +9,7 @@
         command: npx
         args:
           - '-y'
-          - 'notarize-mcp@2.0.0'
+          - 'notarize-mcp@2.0.1'
         failOnStartupError: true
 
     - id: notarize-skills
