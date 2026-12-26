@@ -77,6 +77,43 @@ describe("skill + docs", () => {
     }
   });
 
+  it("ships the Chrome extension skill, naming only tools that exist, and serves its guide", async () => {
+    const chrome = readFileSync(join(skillDir, "..", "chrome-extension", "SKILL.md"), "utf8");
+    expect(chrome).toMatch(/^---\nname: chrome-extension\ndescription: .{100,}\n---/);
+    const names = new Set(allTools.map((t) => t.name));
+    const referenced = [...chrome.matchAll(/`(chrome_[a-z_]+)/g)].map((m) => m[1]);
+    expect(new Set(referenced)).toEqual(
+      new Set([
+        "chrome_extension_inspect",
+        "chrome_extension_package",
+        "chrome_extension_install",
+        "chrome_web_store",
+      ]),
+    );
+    for (const r of referenced)
+      expect(names.has(r), `chrome-extension SKILL.md references unknown tool ${r}`).toBe(true);
+    // The decision the skill exists to teach, in the words of Google's documentation.
+    expect(chrome).toContain("Signing an extension yourself does not make it installable on a Mac");
+    expect(chrome).toContain("Windows and Mac installs must come from Chrome Web Store");
+    expect(chrome).toContain("go through the same review process");
+    expect(chrome).toMatch(/Secrets cannot be baked into a published build/);
+    // Every action the skill tells an agent to call exists on the tool it names.
+    for (const [, tool, action] of chrome.matchAll(/`(chrome_[a-z_]+) action=([a-z_]+)/g)) {
+      const def = allTools.find((t) => t.name === tool)!;
+      expect(def.input.action.options, `${tool} action=${action}`).toContain(action);
+    }
+    // The apple-distribution skill routes Chrome questions to it instead of answering them.
+    expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toContain("../chrome-extension/SKILL.md");
+    const { ctx } = await makeCtx();
+    const client = await connect(ctx);
+    try {
+      const resource = await client.readResource({ uri: "notarize://guides/chrome-extension" });
+      expect((resource.contents[0] as { text: string }).text).toBe(chrome);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("documents the Monitor workflow for long notarizations", () => {
     const skill = readFileSync(join(skillDir, "SKILL.md"), "utf8");
     expect(skill).toMatch(/Long-running operations/);
@@ -117,10 +154,11 @@ describe("skill + docs", () => {
     expect(uris).toContain("notarize://guides/frameworks-electron");
     expect(uris).toContain("notarize://catalog/errors");
     expect(uris).toContain("notarize://guides/testflight-feedback");
+    expect(uris).toContain("notarize://guides/chrome-extension");
     expect(uris).toContain("notarize://guides/apple-platform-context");
     expect(uris).toContain("notarize://guides/apple-platform-context-iphone-18-pro");
     expect(uris).toContain("notarize://catalog/apple-features");
-    expect(uris.length).toBe(guideTopics(skillDir).length + 11);
+    expect(uris.length).toBe(guideTopics(skillDir).length + 12);
     const r = await client.readResource({ uri: "notarize://catalog/targets" });
     expect(JSON.parse((r.contents[0] as { text: string }).text)["mac-developer-id"].exportMethod).toBe(
       "developer-id",

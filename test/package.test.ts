@@ -66,6 +66,7 @@ describe("package", () => {
         "skills/app-debugging/SKILL.md",
         "skills/testflight-feedback/SKILL.md",
         "skills/apple-platform-context/SKILL.md",
+        "skills/chrome-extension/SKILL.md",
         "skills/apple-platform-context/references/iphone-18-pro.md",
         "skills/setup/scripts/setup.mjs",
         "cordis.patch.yml",
@@ -192,6 +193,7 @@ describe("package", () => {
       "app-debugging",
       "testflight-feedback",
       "apple-platform-context",
+      "chrome-extension",
     ]) {
       const file = join(ROOT, "skills", dir, "SKILL.md");
       const front = readFileSync(file, "utf8").match(/^---\n([\s\S]*?)\n---\n/);
@@ -246,6 +248,7 @@ describe("package", () => {
       "app-debugging",
       "testflight-feedback",
       "apple-platform-context",
+      "chrome-extension",
     ]) {
       expect(existsSync(join(ROOT, "skills", dir, "SKILL.md")), dir).toBe(true);
     }

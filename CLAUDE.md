@@ -25,15 +25,17 @@ GitHub Actions are **manual only** (`workflow_dispatch`) — the account has no 
 | `src/knowledge/` | data: targets, certificate types, entitlements, privacy keys, error catalog, SDK minimums |
 | `src/parsers/` | pure parsers for codesign/security/spctl/notarytool/xcodebuild/otool/logs/crash reports, Mach-O discovery, project detection |
 | `src/asc/` | App Store Connect JWT auth + JSON:API client |
+| `src/chrome/` | Chrome extensions: `extension-id.ts`, `zip.ts` and `crx.ts` (pure Node, no commands), `source.ts` + `analyze.ts` (read and check a folder/.zip/.crx), `webstore.ts` (Google token exchange + Chrome Web Store API v2 client). Tools: `src/tools/chrome-extension.ts`, `src/tools/chrome-web-store.ts` |
 | `src/tools/` | one module per tool group; `index.ts` is the registry; `types.ts` has `defineTool` + `withConfirmation` |
 | `src/cli/watch.ts` | Monitor-friendly watchers |
 | `src/docs/tool-docs.ts` | generators for docs/tools.md and the settings example |
 | `skills/setup/` | `/notarize:setup` skill; `scripts/setup.mjs` is a zero-dep Node script (JSON out) that checks/installs ASC credentials. Its resolution must match `ConfigStore.resolveAsc` (parity test in `test/setup-script.test.ts`) |
 | `skills/apple-distribution/` | the skill (SKILL.md + references/) — also served as `notarize://guides/*` |
+| `skills/chrome-extension/` | the Chrome extension skill, also served as `notarize://guides/chrome-extension`. Its claims are dated (`CHROME_DOCS_REVIEWED` in `src/chrome/analyze.ts`); re-check Google's docs before changing them |
 | `cordis.patch.yml` | the DeepSeek Harness bundle layer (see `docs/dsh.md`): inserts the `@deepseek-ai/dsh-mcp-client` server row and a package-scoped `@deepseek-ai/dsh-skill-filesystem` skills row. Carries the `notarize-mcp@<version>` server pin, nothing else |
 | `.codex-plugin/plugin.json`, `codex.mcp.json`, `.agents/plugins/marketplace.json` | the Codex plugin (see `docs/codex.md`): manifest, stdio server config (carries the server pin), and the repo marketplace that makes it installable. Not published to npm |
 | `.claude/skills/changesets/` | repo-only skill (not shipped): changesets, versions and releases |
-| `test/` | vitest; `helpers.ts` has `makeCtx`, `connect`, `call`, `callConfirmed`, `fakeAsc`, `ascEnv` |
+| `test/` | vitest; `helpers.ts` has `makeCtx`, `connect`, `call`, `callConfirmed`, `fakeAsc`, `ascEnv`, `fakeGoogle` |
 
 ## Invariants (don't break these)
 1. **Never use a shell.** All commands go through `CommandRunner.run(cmd, argv[])` (`src/core/exec.ts`). Paths are user input.
@@ -68,7 +70,7 @@ GitHub Actions are **manual only** (`workflow_dispatch`) — the account has no 
 2. Descriptions say what every action does. Arguments get `.describe()` text, because agents read these.
 3. Mutating actions: `return withConfirmation(ctx, extra, args, () => plan, () => execute())`.
 4. Register it in `src/tools/index.ts`.
-5. Test it with `makeCtx({ runner })` + `connect(ctx)` + `call` / `callConfirmed`. Script the commands with `FakeRunner.on(cmd, argvPrefix, response)`, and fake the App Store Connect API with `fakeAsc({ "GET /v1/x": {...} })`.
+5. Test it with `makeCtx({ runner })` + `connect(ctx)` + `call` / `callConfirmed`. Script the commands with `FakeRunner.on(cmd, argvPrefix, response)`, and fake the App Store Connect API with `fakeAsc({ "GET /v1/x": {...} })` (Google's token endpoint and the Chrome Web Store API with `fakeGoogle`).
 6. Mention it in SKILL.md if agents should know when to use it. `test/docs.test.ts` checks that every tool SKILL.md mentions exists.
 7. Regenerate the docs and rebuild `dist/`.
 8. Add a changeset (usually `minor` for a new tool; see the `changesets` skill).

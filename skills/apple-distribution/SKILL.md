@@ -13,6 +13,8 @@ You have the **`notarize` MCP server** (tools named `doctor`, `detect_project`, 
 
 For launch failures, crashes, hangs, endless spinners, permission failures, widgets, or features failing after installation, load the sibling [app-debugging skill](../app-debugging/SKILL.md) (or `notarize://guides/app-debugging`) before the distribution setup flow. Use `app_debugging` with an explicit Mac, iPhone/iPad, or simulator target. Local evidence needs no Apple account. Preserve known project/symptom/reproduction, device, bundle and extension IDs, installation channel, version/build, artifacts, collected evidence, and existing authorization. Return to signing/distribution tools only when the evidence calls for them.
 
+**Chrome extensions are a different subject.** Nothing in this skill applies to them: there is no certificate or notarization that makes a Chrome extension installable. For installing, packaging or publishing one, load the sibling [chrome-extension skill](../chrome-extension/SKILL.md) (or `notarize://guides/chrome-extension`).
+
 **Prerequisite: the `setup` skill.** This skill assumes the App Store Connect API key is installed and the project's bundle ID and team are confirmed.
 - If a tool reports "No App Store Connect API key configured", or a project's bundle ID hasn't been confirmed with the user, run the **`setup`** skill first (`/notarize:setup`).
 - To check the key quickly, run `node <setup skill dir>/scripts/setup.mjs check`. It prints JSON, and `"ready": true` means the credentials are fine.
