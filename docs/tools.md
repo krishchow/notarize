@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tools/*.ts by `UPDATE_DOCS=1 pnpm exec vitest run test/docs.test.ts`. Do not edit by hand. -->
 
-40 tools. **Mutating** tools also accept `confirm_token`: the first call returns a preview and changes nothing; repeat the identical call with the token to execute (see [agent-integration.md](agent-integration.md)).
+44 tools. **Mutating** tools also accept `confirm_token`: the first call returns a preview and changes nothing; repeat the identical call with the token to execute (see [agent-integration.md](agent-integration.md)).
 
 | Tool | Kind | Title |
 |---|---|---|
@@ -46,6 +46,10 @@
 | [`testflight_feedback`](#testflight_feedback) | mutating | TestFlight feedback: sync, review and track actions |
 | [`app_store`](#app_store) | mutating | App Store versions, metadata, review submission and release |
 | [`ci_config`](#ci_config) | mutating | Generate a CI workflow for signing + notarization / upload |
+| [`chrome_extension_inspect`](#chrome_extension_inspect) | read-only | Inspect a Chrome extension folder, .zip or .crx |
+| [`chrome_extension_package`](#chrome_extension_package) | mutating | Build a Chrome Web Store zip or a CRX3, or generate an extension key |
+| [`chrome_extension_install`](#chrome_extension_install) | mutating | Guide loading an unpacked extension into Chrome on this Mac |
+| [`chrome_web_store`](#chrome_web_store) | mutating | Chrome Web Store API: item status, upload a package, publish |
 
 ## doctor
 
@@ -694,3 +698,69 @@ Generates a GitHub Actions workflow for a target (mac-developer-id, testflight-i
 | `build_command` | string |  | framework=custom (required): the shell command(s) that build, sign and notarize, e.g. "bundle exec fastlane mac release version:${{ github.ref_name }}". It runs after the certificate and API key are set up, with CODESIGN_IDENTITY, NOTARY_PROFILE, NOTARY_KEYCHAIN, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH exported. |
 | `runner` | string |  | GitHub runner label (default macos-15). |
 | `output_path` | string |  | e.g. .github/workflows/release.yml |
+
+## chrome_extension_inspect
+
+**Inspect a Chrome extension folder, .zip or .crx** — read-only
+
+action=inspect: read an extension directory, upload .zip or .crx and report its name, version, manifest version, permissions and host permissions, whether manifest.json has a `key` and the extension ID that follows from it (or from a CRX's signature), plus what will get in the way of distributing it: Manifest V2, broad host access and `debugger` (closer Web Store review), remotely hosted code, missing icons or files the manifest names, a manifest that is not at the zip root, dotfiles and source maps, and — with target=web-store — a `key` or `update_url` left in the package. For a .crx it verifies every signature and says whether the Chrome Web Store signed it. action=id: only derive the extension ID, from a folder / manifest.json / .zip / .crx / .pem (path) or from a pasted manifest key (manifest_key); a .pem may be the private key Chrome's packer wrote, and only its public half is returned. Reads files and changes nothing. A CRX you sign yourself does not install in Chrome on macOS or Windows: Google's documentation says installs there must come from the Chrome Web Store (a file you open or drag in fails with CRX_REQUIRED_PROOF_MISSING). A self-signed CRX is for Linux, where Chrome installs self-hosted extensions, and for enterprise policy on managed machines. On a Mac the ways to install are: load the folder unpacked (chrome_extension_install) or publish on the Web Store, where Private and Unlisted items go through the same review as Public ones (chrome_web_store).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | `inspect` \| `id` | yes |  |
+| `path` | string |  | Extension folder (the one holding manifest.json), .zip or .crx. action=id also takes a manifest.json or a .pem. |
+| `manifest_key` | string |  | action=id: the value of manifest.json's `key` (a base64 public key; not a secret), instead of path. |
+| `target` | `web-store` \| `unpacked` \| `self-hosted` |  | inspect: where the package is headed, which decides what counts as a problem. web-store (an upload zip), unpacked (Load unpacked on this machine) or self-hosted (a CRX served from your own server, Linux and managed machines only). |
+
+## chrome_extension_package
+
+**Build a Chrome Web Store zip or a CRX3, or generate an extension key** — mutating (preview → confirm_token)
+
+action=zip: build the Chrome Web Store upload from an extension folder: a plain zip with manifest.json at the root, without dotfiles, .pem keys, _metadata or __MACOSX, optionally without source maps (include_source_maps=false) or extra paths (exclude). It inspects the result as a Web Store upload and flags a `key` or `update_url`; strip_key=true writes the zip's manifest without `key` and leaves the source alone. A new file is written directly; replacing one needs confirmation. action=crx (confirm): sign a folder or zip as a CRX3 with an RSA private key (key_path, the .pem). The format is written here in Node rather than by launching Chrome, and the result is read back and its signature verified. A CRX you sign yourself does not install in Chrome on macOS or Windows: Google's documentation says installs there must come from the Chrome Web Store (a file you open or drag in fails with CRX_REQUIRED_PROOF_MISSING). A self-signed CRX is for Linux, where Chrome installs self-hosted extensions, and for enterprise policy on managed machines. action=generate_key (confirm): create a new RSA-2048 private key at output_path (mode 0600, never overwrites a file) and return the `key` string for manifest.json and the extension ID it fixes; the private key itself is never returned. Keep the .pem outside the extension folder and out of version control: whoever holds it can sign updates as this extension.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | `zip` \| `crx` \| `generate_key` | yes |  |
+| `path` | string |  | zip: the extension folder (the one holding manifest.json). crx: that folder, or a .zip built from it. |
+| `output_path` | string |  | Where to write. zip/crx default: <name>-<version>.zip\|.crx next to the folder. generate_key: required, the .pem to create. |
+| `key_path` | string |  | crx: path of the RSA private key (.pem). Only the path is passed, never the key. |
+| `include_source_maps` | boolean |  | zip/crx from a folder: keep *.map files (default true). |
+| `strip_key` | boolean |  | zip/crx from a folder: write manifest.json without its `key` field (default false; the source file is not touched). |
+| `exclude` | string[] |  | zip/crx from a folder: more files or folders to leave out, relative to the extension folder. |
+
+## chrome_extension_install
+
+**Guide loading an unpacked extension into Chrome on this Mac** — mutating (preview → confirm_token)
+
+Chrome only loads an unpacked extension by hand: chrome://extensions → turn on Developer mode → Load unpacked → choose the folder. Nothing can do that for the user (the `--load-extension` flag was removed from Google Chrome 137 and later; it still works in Chromium and Chrome for Testing), so this tool makes it short. After confirmation it checks the folder (manifest.json at its root), copies the folder's path to the clipboard (pbcopy), opens chrome://extensions in the chosen browser in a new tab (osascript), reads one boolean from the browser's Preferences file to say whether Developer mode is already on, and returns the exact remaining steps and the extension ID to expect when manifest.json has a `key`. It clicks nothing in the browser and reads nothing else from the profile. macOS asks once to let the calling app control the browser (Automation); if that is refused the result says so and gives the steps by hand. Dragging the folder onto the extensions page is widely reported to work too, but Google's documentation only describes Load unpacked. helper_path (experimental) starts a native drag-source panel alongside; no such helper ships with this package yet. An unpacked extension stays installed across restarts; after rebuilding the folder, press the reload arrow on its card.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The extension folder: the one that directly contains manifest.json (for a bundler, its output folder). |
+| `browser` | `chrome` \| `chrome-beta` \| `chrome-canary` \| `chromium` \| `brave` \| `edge` |  | Which Chromium-family browser to open (default chrome). All take the same steps; only Google Chrome was checked against Google's documentation. |
+| `profile_directory` | string |  | Profile folder whose Developer mode setting to read (default "Default"; others are "Profile 1", …). It does not choose the window the tab opens in. |
+| `helper_path` | string |  | Experimental: an executable that shows a native panel with the folder as a drag source. It is started with --folder, --name, --browser-bundle-id, --dev-mode and --prefs. |
+
+## chrome_web_store
+
+**Chrome Web Store API: item status, upload a package, publish** — mutating (preview → confirm_token)
+
+Drives the Chrome Web Store API v2 for an item that already exists (the API cannot create one: upload the first version in the Developer Dashboard). action=status: the item's published and submitted revisions (PENDING_REVIEW, STAGED, PUBLISHED, PUBLISHED_TO_TESTERS, REJECTED, CANCELLED) with their versions and rollout percentage, the last upload's state, takedown and warning flags, and the store's public key as the `key` string that gives an unpacked build the same ID. action=upload (confirm): send a .zip (or .crx) as the item's new draft package; the version in its manifest must be higher than the last upload. Large or slow uploads continue as a background job with a Monitor command. Uploading does not publish. action=publish (confirm): submit the draft for review; once approved it is published at once (publish_type=default) or held as STAGED until published again (publish_type=staged). The API cannot choose who sees the item. It publishes with the visibility saved in the Developer Dashboard (Public, Unlisted, or Private to trusted testers or a group); to change it, edit the item and publish once in the dashboard. All three go through the same review. The v1.1 API's publishTarget=trustedTesters no longer exists in v2, and v1.1 shuts down on 2027-06-30, so this tool does not use it. Review usually takes a few days and can take weeks; broad host permissions and sensitive permissions lengthen it. action=auth_status: which publisher, item and credential source are configured, with no network call and no secret values. action=configure (confirm): check the credentials and save a profile in ~/.config/notarize-mcp/chrome-web-store.json (0600) holding the publisher ID, an optional default item, and either the PATH of a service account JSON key or the NAMES of the environment variables with the OAuth client ID, client secret and refresh token (defaults CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN). Secret values are never accepted as arguments or stored. Without a profile, CWS_PUBLISHER_ID, CWS_ITEM_ID and CWS_SERVICE_ACCOUNT_KEY_PATH are read from the environment. A service account must be added in the dashboard's Account section (one per publisher) and gets the whole publisher.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | `status` \| `upload` \| `publish` \| `auth_status` \| `configure` | yes |  |
+| `profile` | string |  | Chrome Web Store profile name from chrome_web_store configure (defaults to env vars / the default profile). |
+| `item_id` | string |  | The item's extension ID (32 letters). Defaults to the profile's item. configure: saved as the default item. |
+| `path` | string |  | upload: the .zip from chrome_extension_package action=zip (or a .crx). |
+| `publish_type` | `default` \| `staged` |  | publish: default = go live as soon as review passes; staged = hold the approved version until you publish again. |
+| `skip_review` | boolean |  | publish: ask to skip review. The API checks whether the change qualifies and fails if it needs review. |
+| `deploy_percentage` | integer |  | publish: initial rollout percentage (default: the value saved in the dashboard). |
+| `max_wait_seconds` | integer |  | upload: foreground wait before handing off to a background job (default 90). |
+| `profile_name` | string |  | configure: profile name to save (default 'default'). |
+| `publisher_id` | string |  | configure: publisher ID, the UUID shown in the Developer Dashboard's Publisher settings. |
+| `service_account_key_path` | string |  | configure: path to the service account's JSON key file. Only the path is stored. |
+| `client_id_env` | string |  | configure: NAME of the env var holding the OAuth client ID (default CWS_CLIENT_ID). |
+| `client_secret_env` | string |  | configure: NAME of the env var holding the OAuth client secret (default CWS_CLIENT_SECRET). |
+| `refresh_token_env` | string |  | configure: NAME of the env var holding the OAuth refresh token (default CWS_REFRESH_TOKEN). |
+| `make_default` | boolean |  | configure: make this the default profile (default true). |

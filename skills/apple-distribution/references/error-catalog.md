@@ -702,3 +702,191 @@ The sandboxed process tried something its entitlements don't allow.
 
 - system_logs preset=sandbox maps each denial to the entitlement that would allow it
 - Tool: `system_logs`
+
+
+## chrome-extension
+
+### Chrome cannot find manifest.json in the folder
+
+Matches: `Manifest file is missing or unreadable`
+
+Load unpacked was given a folder that does not directly contain manifest.json: usually the project root instead of the build output, a folder one level above the extension, or an extension that has not been built yet. The same happens when a zip wraps the extension in a top-level folder.
+
+- Select the folder that directly holds manifest.json (for a bundler, its output folder such as dist/)
+- Build the extension first if that folder is generated
+- For a zip, package the folder's contents: chrome_extension_package action=zip path=<that folder>
+- Tool: `chrome_extension_inspect`
+
+### manifest.json does not parse
+
+Matches: `Manifest is not valid JSON`
+
+Chrome read manifest.json and could not parse it; the message carries the line and column. A trailing comma, a missing quote or a file saved in an encoding other than UTF-8 are the usual causes.
+
+- Fix the syntax at the reported line and column
+- Save the file as UTF-8
+- Tool: `chrome_extension_inspect`
+
+### A required manifest key is missing or has the wrong type
+
+Matches: `Required value '[a-z_]+' is missing or invalid|Could not load manifest\b`
+
+The extensions platform requires manifest_version, name and version. Chrome names the key that is missing or malformed, then reports that it could not load the manifest.
+
+- Add the key it names; version is one to four dot-separated integers such as "1.2.0"
+- chrome_extension_inspect action=inspect path=<folder> lists every such problem at once
+- Tool: `chrome_extension_inspect`
+
+### Manifest V2 extension
+
+Matches: `Manifest version 2 is deprecated|uses an unsupported manifest version|Manifest V2: Chrome 139`
+
+Chrome 139 and later do not run Manifest V2 extensions, and the Chrome Web Store no longer accepts or lists them.
+
+- Migrate to Manifest V3: developer.chrome.com/docs/extensions/develop/migrate
+- Tool: `chrome_extension_inspect`
+
+### A file or folder name starts with an underscore
+
+Matches: `Filenames starting with "_" are reserved for use by the system|Cannot load extension with file or directory name`
+
+Chrome reserves top-level names that begin with _ (it uses _locales and writes _metadata into installed copies). A folder holding _metadata was copied out of an installed extension; __MACOSX comes from unzipping an archive made with Finder's Compress.
+
+- Delete or rename the item Chrome names, then press Retry or Load unpacked again
+- Build archives with chrome_extension_package action=zip, which leaves these out
+- Tool: `chrome_extension_inspect`
+
+### The manifest names a file that is not in the extension
+
+Matches: `Could not load (?:icon|javascript|css|background script|options page) '|which is not in the package`
+
+A path in manifest.json (an icon, the service worker, a content script, the popup or options page) does not exist in the folder. Paths are relative to the folder that holds manifest.json, and a bundler may have renamed or not yet produced the file.
+
+- Rebuild, then compare the path in manifest.json with the files in the output folder
+- chrome_extension_inspect action=inspect path=<folder> lists every missing file
+- Tool: `chrome_extension_inspect`
+
+### default_locale and the _locales folder disagree
+
+Matches: `default_locale wasn't specified in the manifest|Default locale was specified, but _locales subtree is missing`
+
+An extension with a _locales folder must name its default_locale in the manifest, and a manifest with default_locale must ship _locales/<that locale>/messages.json.
+
+- Add "default_locale": "en" (matching a folder under _locales), or remove the unused one
+- Tool: `chrome_extension_inspect`
+
+### Chrome refused a CRX that the Chrome Web Store did not sign
+
+Matches: `CRX_REQUIRED_PROOF_MISSING`
+
+The .crx carries only its developer's signature. Chrome on macOS and Windows installs extensions only from the Chrome Web Store, whose packages carry an extra proof from the store's key; a self-signed CRX that is opened, dragged in or downloaded is rejected with this code. Signing it yourself cannot add that proof.
+
+- On your own Mac: load the folder unpacked (chrome_extension_install)
+- For other people: publish on the Chrome Web Store as Private or Unlisted (chrome_web_store); both are reviewed like a Public item
+- Self-hosted CRX files install on Linux, and through enterprise policy on managed machines
+- Tool: `chrome_extension_install / chrome_web_store`
+
+### Chrome could not read the CRX header
+
+Matches: `CRX_HEADER_INVALID`
+
+The file is not a CRX3 package: commonly a CRX2 file from an old packer, a zip renamed to .crx, or a truncated download.
+
+- chrome_extension_inspect action=inspect path=<file> says what the file really is
+- Repack with chrome_extension_package action=crx
+- Tool: `chrome_extension_inspect`
+
+### macOS blocked the request to control the browser
+
+Matches: `Not authorized to send Apple events to (?:Google Chrome|Chromium|Brave Browser|Microsoft Edge)`
+
+Opening chrome://extensions for the user scripts the browser with AppleScript, which macOS allows only after the calling app (the terminal, IDE or agent host) is permitted to control it. The prompt was declined, or cannot be shown in this session.
+
+- System Settings → Privacy & Security → Automation → allow the calling app to control the browser, then run chrome_extension_install again
+- Or follow the returned steps by hand, starting with typing chrome://extensions in the address bar
+- Tool: `chrome_extension_install`
+
+### The extension package could not be read or built
+
+Matches: `Chrome extension package:`
+
+The file is not the kind of archive the tool expected (a plain zip, or a CRX3), or the folder is not an extension build.
+
+- Read the specific message: it names the file or entry
+- Rebuild from the extension folder with chrome_extension_package action=zip (or action=crx)
+- Tool: `chrome_extension_package`
+
+### The extension key could not be used
+
+Matches: `Chrome extension key:`
+
+An extension's ID comes from its public key. The manifest key, .pem file or key path given is missing, malformed, of the wrong type, or would overwrite an existing key.
+
+- For a new identity: chrome_extension_package action=generate_key output_path=<new .pem outside the extension folder>
+- For a published item: chrome_web_store action=status returns the store's key string
+- Tool: `chrome_extension_package / chrome_extension_inspect`
+
+
+## chrome-web-store
+
+### The publisher account is missing something the Web Store requires
+
+Matches: `PUBLISHER_CONDITION_NOT_MET|NO_TWO_FACTOR_AUTH`
+
+The Chrome Web Store refuses publishing actions until the publisher account meets its requirements. NO_TWO_FACTOR_AUTH means the Google Account has no 2-Step Verification.
+
+- Turn on 2-Step Verification: https://myaccount.google.com/signinoptions/two-step-verification
+- Open the Developer Dashboard's publisher settings and resolve anything else it lists (the error's help links point there)
+- Tool: `chrome_web_store`
+
+### The Chrome Web Store rejected the uploaded package
+
+Matches: `INVALID_PACKAGE|PKG_MANIFEST_PARSE_ERROR|Could not parse manifest\.json file from uploaded zip archive`
+
+The upload failed the store's package checks. PKG_MANIFEST_PARSE_ERROR means it found no parsable manifest.json at the root of the zip, typically because the zip wraps the extension in a folder.
+
+- chrome_extension_inspect action=inspect path=<zip> target=web-store
+- Rebuild with chrome_extension_package action=zip path=<the folder that holds manifest.json>
+- Raise the manifest version: an upload must be newer than the last one
+- Tool: `chrome_extension_package`
+
+### The Web Store item cannot be changed right now
+
+Matches: `NOT_UPDATEABLE`
+
+Google's documentation lists this reason without describing it. In practice an item is locked while a submission is in review, or after a takedown.
+
+- chrome_web_store action=status: look for a submitted revision in PENDING_REVIEW, or takenDown
+- Wait for the review, or cancel the submission in the Developer Dashboard, then retry
+- Tool: `chrome_web_store`
+
+### The upload's manifest has a key the store does not accept
+
+Matches: `key field is not allowed in manifest`
+
+The Web Store keeps one key per item and assigns the ID itself. Developers report this rejection on a first upload whose manifest carries a `key`, and on updates whose key is not the item's. Google's documentation does not state the rule.
+
+- Build the upload without it: chrome_extension_package action=zip strip_key=true (your source keeps the key for unpacked installs)
+- To develop with the store's ID, copy the key from chrome_web_store action=status into the development manifest
+- Tool: `chrome_extension_package`
+
+### Google refused the Chrome Web Store credentials
+
+Matches: `Google OAuth token request failed \(\d+\): invalid_(?:grant|client)`
+
+invalid_grant means the refresh token is expired or revoked (or, for a service account, that the signed request was rejected: a deleted key or a wrong clock). Refresh tokens from a Google Cloud project whose OAuth consent screen is External and still in Testing expire after 7 days, which is exactly the setup the Web Store API guide walks through. invalid_client means the client ID or secret is wrong.
+
+- Publish the OAuth consent screen (In production) and create a new refresh token, or
+- Switch to a service account: add its email in the Developer Dashboard's Account section, then chrome_web_store action=configure service_account_key_path=<json>
+- chrome_web_store action=auth_status shows which variables or key file are in use
+- Tool: `chrome_web_store`
+
+### Chrome Web Store API access is not set up
+
+Matches: `Chrome Web Store credentials:|No Chrome Web Store (?:publisher|credentials|item)`
+
+The tool needs a publisher ID, an item ID and either a service account JSON key or an OAuth client ID, client secret and refresh token. It reads secrets from a key file or from environment variables present when the MCP server started; it never takes them as arguments.
+
+- chrome_web_store action=auth_status to see what is missing
+- chrome_web_store action=configure publisher_id=<UUID> item_id=<32 letters> service_account_key_path=<json>, or export CWS_CLIENT_ID, CWS_CLIENT_SECRET and CWS_REFRESH_TOKEN and restart the server
+- Tool: `chrome_web_store`

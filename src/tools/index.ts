@@ -11,6 +11,12 @@ import {
   ascProfilesTool,
 } from "./asc-signing";
 import { distributionChecklistTool } from "./checklist";
+import {
+  chromeExtensionInspectTool,
+  chromeExtensionInstallTool,
+  chromeExtensionPackageTool,
+} from "./chrome-extension";
+import { chromeWebStoreTool } from "./chrome-web-store";
 import { ciConfigTool } from "./ci";
 import { detectProjectTool } from "./detect-project";
 import { crashReportsTool, devicesTool, jobsTool, privacyTool, systemLogsTool } from "./diagnostics";
@@ -74,4 +80,9 @@ export const allTools: ToolDef<any>[] = [
   testflightFeedbackTool,
   appStoreTool,
   ciConfigTool,
+  // Chrome extensions: inspect, package, install unpacked, Chrome Web Store
+  chromeExtensionInspectTool,
+  chromeExtensionPackageTool,
+  chromeExtensionInstallTool,
+  chromeWebStoreTool,
 ];
