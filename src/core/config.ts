@@ -37,6 +37,51 @@ export interface ResolvedAscCredentials {
   profileName?: string;
 }
 
+/**
+ * A Chrome Web Store API profile. Like the App Store Connect one it holds identifiers and where the
+ * secret lives (a key file's path, or the names of environment variables), never the secret.
+ */
+export interface ChromeWebStoreProfile {
+  /** Publisher ID (a UUID from the Developer Dashboard's Publisher settings). */
+  publisherId?: string;
+  /** Default item: the extension's 32-letter ID in the store. */
+  itemId?: string;
+  /** Path to a Google Cloud service account JSON key. */
+  serviceAccountKeyPath?: string;
+  /** Names of the environment variables that hold the OAuth client ID, client secret and refresh token. */
+  clientIdEnv?: string;
+  clientSecretEnv?: string;
+  refreshTokenEnv?: string;
+}
+
+export interface ChromeWebStoreConfigFile {
+  defaultProfile?: string;
+  profiles: Record<string, ChromeWebStoreProfile>;
+}
+
+export type ResolvedChromeWebStoreAuth =
+  | { kind: "service-account"; clientEmail: string; privateKeyPem: string; keyPath: string }
+  | { kind: "refresh-token"; clientId: string; clientSecret: string; refreshToken: string };
+
+export interface ResolvedChromeWebStore {
+  publisherId: string;
+  itemId?: string;
+  auth: ResolvedChromeWebStoreAuth;
+  /** Where the credentials came from, without their values. */
+  source: string;
+  profileName?: string;
+}
+
+export const CWS_ENV = {
+  profile: "CWS_PROFILE",
+  publisherId: "CWS_PUBLISHER_ID",
+  itemId: "CWS_ITEM_ID",
+  serviceAccountKeyPath: "CWS_SERVICE_ACCOUNT_KEY_PATH",
+  clientId: "CWS_CLIENT_ID",
+  clientSecret: "CWS_CLIENT_SECRET",
+  refreshToken: "CWS_REFRESH_TOKEN",
+} as const;
+
 export function defaultConfigDir(home: string): string {
   if (process.env.NOTARIZE_MCP_CONFIG_DIR) return process.env.NOTARIZE_MCP_CONFIG_DIR;
   return join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "notarize-mcp");
@@ -187,6 +232,167 @@ export class ConfigStore {
       }
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- Chrome Web Store
+
+  /**
+   * Chrome Web Store profiles live in their own file: the setup script rewrites config.json from the
+   * App Store Connect fields it knows, which would drop anything else kept there.
+   */
+  get chromeWebStorePath(): string {
+    return join(this.dir, "chrome-web-store.json");
+  }
+
+  async loadChromeWebStore(): Promise<ChromeWebStoreConfigFile> {
+    try {
+      const raw = JSON.parse(
+        await readFile(this.chromeWebStorePath, "utf8"),
+      ) as Partial<ChromeWebStoreConfigFile>;
+      return { defaultProfile: raw.defaultProfile, profiles: raw.profiles ?? {} };
+    } catch {
+      return { profiles: {} };
+    }
+  }
+
+  async saveChromeWebStoreProfile(
+    name: string,
+    profile: ChromeWebStoreProfile,
+    makeDefault = false,
+  ): Promise<ChromeWebStoreConfigFile> {
+    const cfg = await this.loadChromeWebStore();
+    // Replaced, not merged: a leftover key path would silently win over newly named variables.
+    cfg.profiles[name] = stripUndefined(profile);
+    if (makeDefault || !cfg.defaultProfile) cfg.defaultProfile = name;
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await writeFile(this.chromeWebStorePath, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
+    await chmod(this.chromeWebStorePath, 0o600).catch(() => {});
+    return cfg;
+  }
+
+  /**
+   * Which Chrome Web Store identifiers and credential sources are in effect, without reading a secret.
+   * An explicit profile wins over the CWS_* environment variables; otherwise they override the
+   * default profile field by field, as the ASC_* variables do.
+   */
+  async describeChromeWebStore(
+    profileName?: string,
+    /** A profile that is not saved yet (configure checks it before writing). */
+    candidate?: ChromeWebStoreProfile,
+  ): Promise<{
+    profileName?: string;
+    publisherId?: string;
+    itemId?: string;
+    serviceAccountKeyPath?: string;
+    env: { clientId: string; clientSecret: string; refreshToken: string };
+    envSet: { clientId: boolean; clientSecret: boolean; refreshToken: boolean };
+    source: string;
+  }> {
+    const cfg = await this.loadChromeWebStore();
+    if (profileName && candidate) cfg.profiles[profileName] = stripUndefined(candidate);
+    const chosen = profileName ?? this.env[CWS_ENV.profile] ?? cfg.defaultProfile;
+    if (profileName && !cfg.profiles[profileName])
+      throw new ToolError(
+        `No Chrome Web Store profile named "${profileName}" in ${this.chromeWebStorePath}.`,
+        {
+          hint: `Known profiles: ${Object.keys(cfg.profiles).join(", ") || "(none)"}. Create one with chrome_web_store action=configure.`,
+        },
+      );
+    const profile = (chosen && cfg.profiles[chosen]) || {};
+    const useEnv = !profileName;
+    const env = {
+      clientId: profile.clientIdEnv ?? CWS_ENV.clientId,
+      clientSecret: profile.clientSecretEnv ?? CWS_ENV.clientSecret,
+      refreshToken: profile.refreshTokenEnv ?? CWS_ENV.refreshToken,
+    };
+    const fromEnv = useEnv && !!this.env[CWS_ENV.publisherId];
+    return {
+      profileName: chosen && cfg.profiles[chosen] ? chosen : undefined,
+      publisherId: (useEnv && this.env[CWS_ENV.publisherId]) || profile.publisherId,
+      itemId: (useEnv && this.env[CWS_ENV.itemId]) || profile.itemId,
+      serviceAccountKeyPath:
+        (useEnv && this.env[CWS_ENV.serviceAccountKeyPath]) || profile.serviceAccountKeyPath,
+      env,
+      envSet: {
+        clientId: !!this.env[env.clientId],
+        clientSecret: !!this.env[env.clientSecret],
+        refreshToken: !!this.env[env.refreshToken],
+      },
+      source: fromEnv
+        ? "environment"
+        : chosen && cfg.profiles[chosen]
+          ? `profile "${chosen}" (${this.chromeWebStorePath})`
+          : "none",
+    };
+  }
+
+  async resolveChromeWebStore(
+    profileName?: string,
+    candidate?: ChromeWebStoreProfile,
+  ): Promise<ResolvedChromeWebStore> {
+    const d = await this.describeChromeWebStore(profileName, candidate);
+    const next_steps = [
+      "chrome_web_store action=auth_status to see what is configured",
+      "chrome_web_store action=configure publisher_id=… service_account_key_path=…",
+    ];
+    if (!d.publisherId)
+      throw new ToolError("No Chrome Web Store publisher configured.", {
+        hint: `Copy the publisher ID (a UUID) from the Chrome Web Store Developer Dashboard's Publisher settings, then call chrome_web_store action=configure, or set ${CWS_ENV.publisherId}.`,
+        next_steps,
+      });
+    let auth: ResolvedChromeWebStoreAuth;
+    if (d.serviceAccountKeyPath) {
+      const keyPath = expandHome(d.serviceAccountKeyPath, this.home);
+      let key: { type?: string; client_email?: string; private_key?: string };
+      try {
+        key = JSON.parse(await readFile(keyPath, "utf8"));
+      } catch (e) {
+        throw new ToolError(
+          `Chrome Web Store credentials: cannot read the service account key at ${keyPath}: ${(e as Error).message}`,
+        );
+      }
+      if (key.type !== "service_account" || !key.client_email || !key.private_key)
+        throw new ToolError(
+          `Chrome Web Store credentials: ${keyPath} is not a service account key (it needs type "service_account", client_email and private_key).`,
+          {
+            hint: "Download a JSON key for the service account from Google Cloud (IAM → Service accounts → Keys). An OAuth client-secret file is a different thing: use the three env vars for that.",
+          },
+        );
+      auth = {
+        kind: "service-account",
+        clientEmail: key.client_email,
+        privateKeyPem: key.private_key,
+        keyPath,
+      };
+    } else {
+      const missing = (["clientId", "clientSecret", "refreshToken"] as const).filter((k) => !d.envSet[k]);
+      if (missing.length)
+        throw new ToolError(
+          missing.length === 3
+            ? "No Chrome Web Store credentials configured."
+            : `Chrome Web Store credentials: ${missing.map((k) => d.env[k]).join(", ")} ${missing.length === 1 ? "is" : "are"} not set in the server's environment.`,
+          {
+            hint: `Either point at a service account JSON key (service_account_key_path, or ${CWS_ENV.serviceAccountKeyPath}), or export ${d.env.clientId}, ${d.env.clientSecret} and ${d.env.refreshToken} where the MCP server starts and restart it. Never pass their values to a tool.`,
+            next_steps,
+          },
+        );
+      auth = {
+        kind: "refresh-token",
+        clientId: this.env[d.env.clientId]!,
+        clientSecret: this.env[d.env.clientSecret]!,
+        refreshToken: this.env[d.env.refreshToken]!,
+      };
+    }
+    return {
+      publisherId: d.publisherId,
+      itemId: d.itemId,
+      auth,
+      source:
+        auth.kind === "service-account"
+          ? `service account ${auth.clientEmail} via ${d.source === "none" ? "environment" : d.source}`
+          : `OAuth refresh token from ${d.env.refreshToken} via ${d.source === "none" ? "environment" : d.source}`,
+      profileName: d.profileName,
+    };
   }
 
   async notaryProfile(explicit?: string, profileName?: string): Promise<string | undefined> {

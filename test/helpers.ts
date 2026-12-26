@@ -128,3 +128,60 @@ export async function ascEnv(dir: string): Promise<NodeJS.ProcessEnv> {
     ASC_PRIVATE_KEY_PATH: p,
   };
 }
+
+export interface FakeGoogleRequest {
+  method: string;
+  host: string;
+  path: string;
+  headers: Record<string, string>;
+  /** Parsed JSON body, when the request sent one. */
+  json?: any;
+  /** Parsed form body (the OAuth token endpoint). */
+  form?: URLSearchParams;
+  /** Raw bytes of any other body (a package upload). */
+  bytes?: Uint8Array;
+}
+
+export type FakeGoogleRoute =
+  | { status?: number; body?: unknown }
+  | ((req: FakeGoogleRequest) => { status?: number; body?: unknown } | undefined);
+
+export const FAKE_GOOGLE_ACCESS_TOKEN = "ya29.fake-access-token-for-tests";
+
+/**
+ * Minimal fake of Google's OAuth token endpoint plus the Chrome Web Store API: routes keyed by
+ * "METHOD /path". "POST /token" answers with FAKE_GOOGLE_ACCESS_TOKEN unless a route overrides it.
+ */
+export function fakeGoogle(routes: Record<string, FakeGoogleRoute> = {}) {
+  const requests: FakeGoogleRequest[] = [];
+  const fetchFn = (async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    const headers = Object.fromEntries(
+      Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]),
+    );
+    const req: FakeGoogleRequest = {
+      method: init?.method ?? "GET",
+      host: url.host,
+      path: decodeURIComponent(url.pathname),
+      headers,
+    };
+    const body = init?.body;
+    if (typeof body === "string") {
+      if (headers["content-type"] === "application/json") req.json = JSON.parse(body);
+      else req.form = new URLSearchParams(body);
+    } else if (body instanceof Uint8Array) req.bytes = body;
+    requests.push(req);
+    const route =
+      routes[`${req.method} ${req.path}`] ??
+      (req.method === "POST" && req.host === "oauth2.googleapis.com" && req.path === "/token"
+        ? { body: { access_token: FAKE_GOOGLE_ACCESS_TOKEN, expires_in: 3600, token_type: "Bearer" } }
+        : undefined);
+    const res = typeof route === "function" ? route(req) : route;
+    if (!res)
+      return jsonResponse(404, {
+        error: { code: 404, message: `Not found: ${req.method} ${req.path}`, status: "NOT_FOUND" },
+      });
+    return jsonResponse(res.status ?? 200, res.body ?? {});
+  }) as typeof fetch;
+  return { fetch: fetchFn, requests };
+}
