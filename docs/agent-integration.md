@@ -30,7 +30,7 @@ Every tool that changes something â€” files, keychain, Apple account, uploads â€
    - Any changed argument, another tool, or an expired token gives a new preview with `isError: true` and the reason.
    - `destructive: true` marks irreversible or account-affecting actions:
      - revoke, delete, expire;
-     - uploads, review submissions, releases;
+     - uploads, review submissions, releases (including `chrome_web_store` upload and publish);
      - raw `asc_api` writes;
      - device registration (it uses a yearly slot);
      - profile regeneration;
@@ -130,6 +130,7 @@ Sandboxed or proxied environments must allow:
 | `api.apple-cloudkit.com` | stapler / Gatekeeper ticket lookup |
 | `contentdelivery.itunes.apple.com` | altool uploads |
 | `www.apple.com/certificateauthority` | `keychain install_intermediates` |
+| `oauth2.googleapis.com`, `chromewebstore.googleapis.com` | `chrome_web_store` only: Google's token endpoint and the Chrome Web Store API v2. The other Chrome extension tools make no network calls |
 | the host in `NOTARIZE_MCP_FEEDBACK_ENDPOINT` (or `MCP_FEEDBACK_ENDPOINT`), if set | `submit_feedback`, after the user approves a report; at startup only on a machine that has filed one |
 
 ## Context budget

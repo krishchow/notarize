@@ -42,6 +42,7 @@ const SKILLS = [
   "app-debugging",
   "apple-distribution",
   "apple-platform-context",
+  "chrome-extension",
   "setup",
   "testflight-feedback",
 ];

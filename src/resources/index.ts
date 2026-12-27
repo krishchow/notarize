@@ -97,7 +97,8 @@ const CATALOGS: Record<string, { description: string; data: () => unknown }> = {
     data: () => ({ entitlements: ENTITLEMENTS, presets: ENTITLEMENT_PRESETS }),
   },
   errors: {
-    description: "Known codesign/notarization/Gatekeeper/xcodebuild/ITMS errors with fixes",
+    description:
+      "Known codesign/notarization/Gatekeeper/xcodebuild/ITMS errors with fixes, plus Chrome extension load and Chrome Web Store errors",
     data: () => ERROR_CATALOG.map((e) => ({ ...e, pattern: e.pattern.source })),
   },
   privacy: {
@@ -146,6 +147,20 @@ export function registerResources(server: McpServer): void {
       async () => ({
         contents: [
           { uri, mimeType: "text/markdown", text: readFileSync(join(feedbackSkill, "SKILL.md"), "utf8") },
+        ],
+      }),
+    );
+  }
+  const chromeSkill = findSkillDir("chrome-extension");
+  if (chromeSkill) {
+    const uri = "notarize://guides/chrome-extension";
+    server.registerResource(
+      "chrome-extension",
+      uri,
+      { title: "Chrome extension distribution", mimeType: "text/markdown" },
+      async () => ({
+        contents: [
+          { uri, mimeType: "text/markdown", text: readFileSync(join(chromeSkill, "SKILL.md"), "utf8") },
         ],
       }),
     );

@@ -88,7 +88,7 @@ export async function withConfirmation(
     summary: lines.join("\n"),
     data,
     next_steps: [
-      `Show this plan to the user. ${plan.destructive ? "Explicit approval is required because this action is destructive or affects your Apple account. " : ""}Existing explicit advance approval counts if its scope covers this preview; ask again only for expanded scope or a material new risk.`,
+      `Show this plan to the user. ${plan.destructive ? "Explicit approval is required because this action is destructive or affects an account (Apple, or a Chrome Web Store publisher). " : ""}Existing explicit advance approval counts if its scope covers this preview; ask again only for expanded scope or a material new risk.`,
       `Once authorization is established, call ${extra.toolName} again with the same arguments plus ${CONFIRM_TOKEN_ARG}="${token}".`,
     ],
     isError: check.status === "invalid",

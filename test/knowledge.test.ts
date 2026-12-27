@@ -135,6 +135,82 @@ describe("knowledge base consistency", () => {
       ).toContain(id);
   });
 
+  it("matches Chrome extension and Chrome Web Store failures", () => {
+    const cases: [string, string][] = [
+      ["Failed to load extension\nError: Manifest file is missing or unreadable", "chrome-manifest-missing"],
+      [
+        "Manifest is not valid JSON. Line: 12, column: 3, Trailing comma not allowed.",
+        "chrome-manifest-invalid-json",
+      ],
+      [
+        "Required value 'version' is missing or invalid.\nCould not load manifest.",
+        "chrome-manifest-required-value",
+      ],
+      ["Cannot install extension because it uses an unsupported manifest version.", "chrome-manifest-v2"],
+      [
+        'Cannot load extension with file or directory name _metadata. Filenames starting with "_" are reserved for use by the system.',
+        "chrome-reserved-filename",
+      ],
+      ["Could not load icon 'icons/icon16.png' specified in 'icons'.", "chrome-file-not-loaded"],
+      ["Could not load javascript 'content.js' for script.", "chrome-file-not-loaded"],
+      ["Localization used, but default_locale wasn't specified in the manifest.", "chrome-locale"],
+      ["Package is invalid: 'CRX_REQUIRED_PROOF_MISSING'.", "crx-required-proof-missing"],
+      ["Package is invalid: 'CRX_HEADER_INVALID'.", "crx-header-invalid"],
+      [
+        "execution error: Not authorized to send Apple events to Google Chrome. (-1743)",
+        "chrome-automation-denied",
+      ],
+      [
+        "Chrome extension package: not a readable zip archive (no end-of-central-directory record).",
+        "chrome-extension-package",
+      ],
+      ["Chrome extension key: manifest.json has no key, so nothing fixes its ID.", "chrome-extension-key"],
+      [
+        '"reason": "PUBLISHER_CONDITION_NOT_MET", "violations": [{ "type": "NO_TWO_FACTOR_AUTH" }]',
+        "cws-publisher-condition",
+      ],
+      [
+        "Chrome Web Store API POST /upload/v2/publishers/p/items/i:upload failed (400 INVALID_PACKAGE): The uploaded package was invalid. [PKG_MANIFEST_PARSE_ERROR: Could not parse manifest.json file from uploaded zip archive.]",
+        "cws-invalid-package",
+      ],
+      [
+        "Chrome Web Store API POST /v2/publishers/p/items/i:publish failed (400 NOT_UPDATEABLE): …",
+        "cws-not-updateable",
+      ],
+      [
+        "An error occurred: Failed to process your item. key field is not allowed in manifest.",
+        "cws-key-not-allowed",
+      ],
+      [
+        "Google OAuth token request failed (400): invalid_grant: Token has been expired or revoked.",
+        "cws-oauth-invalid-grant",
+      ],
+      ["No Chrome Web Store publisher configured.", "cws-credentials"],
+      [
+        "Chrome Web Store credentials: CWS_REFRESH_TOKEN is not set in the server's environment.",
+        "cws-credentials",
+      ],
+    ];
+    for (const [text, id] of cases)
+      expect(
+        matchKnownErrors(text).map((m) => m.id),
+        text,
+      ).toContain(id);
+    // The Chrome entry, not the DMG one, answers an Automation refusal when the tool asks for its own source.
+    expect(
+      matchKnownErrors("Not authorized to send Apple events to Google Chrome. (-1743)", [
+        "chrome-extension",
+      ]).map((m) => m.id),
+    ).toEqual(["chrome-automation-denied"]);
+    // None of them fires on ordinary Apple tool output.
+    for (const apple of [
+      "App.app: errSecInternalComponent",
+      "ITMS-90189: Redundant Binary Upload.",
+      "The binary is not signed with a valid Developer ID certificate.",
+    ])
+      expect(matchKnownErrors(apple).filter((m) => m.source.startsWith("chrome"))).toEqual([]);
+  });
+
   it("finds the SDK requirement in force on a date", () => {
     expect(currentSdkRequirement(new Date("2025-06-01"))?.minXcode).toBe("16.0");
     expect(currentSdkRequirement(new Date("2026-10-01"))?.minXcode).toBe("26.0");

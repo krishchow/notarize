@@ -10,7 +10,8 @@
       "mcp__notarize__system_logs",
       "mcp__notarize__crash_reports",
       "mcp__notarize__devices",
-      "mcp__notarize__asc_apps"
+      "mcp__notarize__asc_apps",
+      "mcp__notarize__chrome_extension_inspect"
     ]
   }
 }

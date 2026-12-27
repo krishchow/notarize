@@ -64,6 +64,7 @@ all:
 | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, `ASC_PRIVATE_KEY_PATH` | The App Store Connect API key |
 | `ASC_PROFILE` | Which saved credential profile to use |
 | `NOTARY_KEYCHAIN_PROFILE` | A `notarytool store-credentials` profile, for scripts and CI |
+| `CWS_PROFILE`, `CWS_PUBLISHER_ID`, `CWS_ITEM_ID`, `CWS_SERVICE_ACCOUNT_KEY_PATH`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` | Chrome Web Store API access for `chrome_web_store`. A profile that names other variables for the OAuth values needs those names added here too |
 | `NOTARIZE_MCP_CONFIG_DIR`, `NOTARIZE_MCP_LOG_DIR`, `NOTARIZE_MCP_STATE_DIR` | Where config, transcripts and job state live |
 | `NOTARIZE_MCP_AUTO_CONFIRM` | Unattended runs; see [agent-integration.md](agent-integration.md) |
 | `NOTARIZE_MCP_FEEDBACK_ENDPOINT`, `MCP_FEEDBACK_ENDPOINT`, `MCP_FEEDBACK_DISABLED` | Turn `submit_feedback` on (this server's hub, or the one shared by every server) or off; see the README's Feedback section |
