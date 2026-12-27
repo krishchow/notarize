@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { ToolError } from "../core/result";
 import type { ToolContext } from "../tools/types";
 import { materialize, type Snapshot } from "./artifacts";
 import { digest } from "./manifest";
@@ -65,20 +66,33 @@ export async function smoke(
     });
 }
 async function get(ctx: ToolContext, url: string, max: number) {
+  // An idle timeout, not a total one: a large artifact may take minutes on an ordinary connection.
+  const stalled = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const touch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stalled.abort(), 30000);
+  };
   try {
-    const res = await ctx.fetch(url, { redirect: "error", signal: AbortSignal.timeout(30000) });
+    touch();
+    const res = await ctx.fetch(url, { redirect: "error", signal: stalled.signal });
     if (res.status === 404) return null;
     if (!res.ok || !res.body) throw Error();
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of res.body) {
+      touch();
       size += chunk.length;
       if (size > max) fail("Registry response too large.");
       chunks.push(Buffer.from(chunk));
     }
     return Buffer.concat(chunks);
-  } catch {
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
+    if (stalled.signal.aborted) fail("Registry download stalled. Retry verify without uploading.");
     fail("Registry unavailable or unsafe redirect. Retry status before publishing.");
+  } finally {
+    clearTimeout(timer);
   }
 }
 export async function lookup(ctx: ToolContext, id: RegistryId, name: string, version?: string) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../core/config";
 import { review } from "../distribution/artifacts";
-import { discover } from "../distribution/manifest";
+import { discover, MALFORMED } from "../distribution/manifest";
 import { fail, guard, normalize } from "../distribution/registry";
 import { background, command, isolated, temporary } from "../distribution/run";
 import { release } from "../distribution/state";
@@ -30,7 +30,10 @@ export const packageBuildTool = defineTool({
       (p) => p.path === path && p.ecosystem === (python ? "python" : "npm"),
     );
     if (!project) fail("No matching project in that directory.");
-    guard(ctx, path, python ? "pypi" : "npm", project.name);
+    if (project.issues.some((i) => i.startsWith(MALFORMED)))
+      fail("Malformed package metadata. Review package.json or pyproject.toml.");
+    // A build has no destination yet, so either public Python index is acceptable routing.
+    guard(ctx, path, python ? "python" : "npm", project.name);
     return withConfirmation(
       ctx,
       extra,
@@ -57,7 +60,9 @@ export const packageBuildTool = defineTool({
               const cmd = manager === "yarn-classic" ? "yarn" : manager === "python" ? "python3" : manager;
               if (!python && args.build_script) await command(ctx, cmd, ["run", "build"], options);
               const argv = python
-                ? [...(manager === "uv" ? [] : ["-m"]), "build", "--out-dir", out]
+                ? manager === "uv"
+                  ? ["build", "--out-dir", out]
+                  : ["-m", "build", "--outdir", out]
                 : [
                     "pack",
                     ...(cmd === "yarn"
@@ -87,8 +92,10 @@ export const packageBuildTool = defineTool({
             const hashes = manifests.map((m) => m.sha256);
             job.setMeta("sha256", hashes);
             const first = manifests[0];
-            const state = release(ctx, python ? "pypi" : "npm", first.name, first.version);
-            if (!state.status) state.save("built", hashes);
+            for (const id of python ? (["pypi", "testpypi"] as const) : (["npm"] as const)) {
+              const state = release(ctx, id, first.name, first.version);
+              if (!state.status) state.save("built", hashes);
+            }
             return {
               summary: "Built and checked " + paths.length + " artifacts.",
               data: { manifests },

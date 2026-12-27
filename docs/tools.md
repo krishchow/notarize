@@ -61,7 +61,7 @@
 
 **Inspect package sources or artifacts** — read-only
 
-Discover npm workspaces and Python projects recursively or read one .tgz, .whl or .tar.gz. No project code runs. Source files are candidates; archives show exact contents.
+Discover npm workspaces and Python projects recursively or read one .tgz, .whl or .tar.gz. No project code runs. Source trees report a file count and up to 100 candidate files per project; archives show exact contents.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../core/config";
 import { ok } from "../core/exec";
-import { digest, discover } from "../distribution/manifest";
+import { digest, discover, MALFORMED } from "../distribution/manifest";
 import { fail, guard } from "../distribution/registry";
 import { isolated, temporary } from "../distribution/run";
 import { generate, validate } from "../distribution/workflows";
@@ -74,7 +74,8 @@ export const packageCiTool = defineTool({
       const p = discover(ctx, dir).find(
         (p) => p.path === dir && p.ecosystem === (t.destination === "npm" ? "npm" : "python"),
       );
-      if (!p || p.issues.includes("Private package")) fail("Select a public package directory.");
+      if (!p || p.issues.some((i) => i === "Private package" || i.startsWith(MALFORMED)))
+        fail("Select a public package directory with readable metadata.");
       guard(ctx, dir, t.destination, p.name);
     }
     const yaml = generate(args.targets);
@@ -108,15 +109,21 @@ export const packageCiTool = defineTool({
       fail("Dispatch requires repository, tag and a validated workflow.");
     return temporary(async (dir) => {
       const opts = isolated(dir);
+      // gh keeps its token in the login keychain by default, which macOS finds through HOME. Only gh
+      // gets the real home and its own token; the rest of the environment stays replaced.
+      const ghToken = ctx.config.env.GH_TOKEN || ctx.config.env.GITHUB_TOKEN;
       async function gh(argv: string[]) {
         const result = await ctx.runner.run("gh", argv, {
           ...opts,
           timeoutMs: 20000,
           env: {
             ...opts.env,
+            HOME: ctx.platform.homeDir,
             GH_CONFIG_DIR: join(ctx.platform.homeDir, ".config/gh"),
             GH_HOST: "github.com",
+            ...(ghToken ? { GH_TOKEN: ghToken } : {}),
           },
+          secrets: ghToken ? [ghToken] : [],
         });
         if (!ok(result)) fail("Check gh authentication, repository, workflow and tag.");
         return result.stdout.trim();

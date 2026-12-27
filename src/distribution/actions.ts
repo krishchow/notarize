@@ -140,15 +140,18 @@ export async function registryAction(
         ),
     );
   const state = release(ctx, id, name, p.version);
-  if (
+  const differs =
     action !== "verify" &&
     ["staged", "publishing", "partial"].includes(state.status ?? "") &&
-    state.hashes?.length &&
-    JSON.stringify([...state.hashes].sort()) !== JSON.stringify([...hashes].sort())
-  )
+    !!state.hashes?.length &&
+    JSON.stringify([...state.hashes].sort()) !== JSON.stringify([...hashes].sort());
+  const locked = () =>
     fail(
       "Interrupted release has different digests. Restore the complete original artifact set and verify first.",
     );
+  // npm holds one immutable tarball per version, so a record of other bytes is stale once neither the
+  // registry nor the stage list has that version (checked below). Python releases stay locked.
+  if (differs && (!isNpm || action === "approve")) locked();
   const compare = async () => {
     const before = await reconcile(ctx, id, items);
     const pending = before.status === "not_found" && state.status === "publishing";
@@ -162,6 +165,7 @@ export async function registryAction(
   };
   if (action === "verify") return background(ctx, extra.toolName, compare);
   const before = await reconcile(ctx, id, items);
+  if (differs && before.status !== "not_found") locked();
   if (before.status === "published" || before.status === "mismatch")
     return {
       summary: "Registry comparison " + before.status,
@@ -176,8 +180,10 @@ export async function registryAction(
   if (sid) await verifyStage(ctx, token, sid, name, p.version, tag, p.sha256);
   if (isNpm && !sid) {
     const list = await temporary(async (dir) => stages(await npm(ctx, dir, token, ["stage", "list", name])));
-    if (list.some((s) => s.name === name && s.version === p.version))
+    if (list.some((s) => s.name === name && s.version === p.version)) {
+      if (differs) locked();
       fail("A stage exists for this version. Check stages and approve the matching ID instead.");
+    }
   }
   const pending = items.filter((i) => before.missing.includes(i.manifest.filename));
   const binding = {
@@ -213,6 +219,11 @@ export async function registryAction(
         ...(state.status === "publishing"
           ? ["An earlier attempt may still be propagating. Check status before retrying."]
           : []),
+        ...(differs
+          ? [
+              "An earlier attempt recorded different digests. The registry and the stage list no longer have this version, so this release replaces that record.",
+            ]
+          : []),
       ],
     }),
     () =>
@@ -239,7 +250,16 @@ export async function registryAction(
                   "--access=public",
                   "--tag=" + tag,
                 ];
-            const result = await npm(ctx, dir, token, argv, job.signal);
+            let result: any;
+            try {
+              result = await npm(ctx, dir, token, argv, job.signal);
+            } catch (e) {
+              // npm refused or was interrupted (EOTP without a TTY is routine). A failed approval leaves
+              // the stage as it was; anything else is recorded as failed so that a rebuilt tarball is
+              // not locked out. The registry itself refuses a second upload of a version.
+              state.save(sid ? "staged" : "failed", hashes, sid);
+              throw e;
+            }
             if (action === "stage") {
               const stage = stageId(result?.stageId ?? result?.[name]?.stageId);
               state.save("staged", hashes, stage);

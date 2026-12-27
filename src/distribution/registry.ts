@@ -32,6 +32,8 @@ export const registries = {
   },
 };
 export type RegistryId = keyof typeof registries;
+/** A destination, or "python" before one is chosen: either public Python index is acceptable routing. */
+export type RouteId = RegistryId | "python";
 export type Identity = { name: string; version: string; ecosystem: "npm" | "python" };
 export function fail(message: string): never {
   throw new ToolError("Package distribution: " + message);
@@ -42,7 +44,8 @@ export function normalize(name: string) {
 export function indexUrl(id: RegistryId) {
   return new URL("/simple/", registries[id].metadata).href;
 }
-export function publicUrl(value: string, id: RegistryId) {
+export function publicUrl(value: string, id: RouteId): boolean {
+  if (id === "python") return publicUrl(value, "pypi") || publicUrl(value, "testpypi");
   return [registries[id].upload, id === "npm" ? registries.npm.metadata : indexUrl(id)].some(
     (u) => u.replace(/\/$/, "") === value.trim().replace(/\/$/, ""),
   );
@@ -52,7 +55,7 @@ export function conflict(): never {
     "Registry conflict. Review scoped routes, index settings and environment overrides locally before any public lookup.",
   );
 }
-export function checkConfig(text: string, id: RegistryId, name: string) {
+export function checkConfig(text: string, id: RouteId, name: string) {
   if (id === "npm" && /^\s*(?:--)?registry\s+["']?https?:/im.test(text)) conflict();
   for (const line of text.split(/\r?\n/)) {
     const m = line.match(/^\s*["']?((?:@[^: ]+:)?[\w.-]+)["']?\s*[:=]\s*(.*?)\s*$/);
@@ -72,21 +75,92 @@ export function checkConfig(text: string, id: RegistryId, name: string) {
   }
   if (id !== "npm" && /^\s*\[\[?\s*tool\.(?:uv\.index|poetry\.source|pdm\.source)/m.test(text)) conflict();
 }
-export function guard(ctx: ToolContext, path: string, id: RegistryId, name: string) {
+/**
+ * pyproject.toml or uv.toml. Declared uv indexes are read entry by entry: every URL must be a public
+ * Python index, and one that takes part in default resolution (not `explicit`) must be the selected one.
+ * `lenient` is for files inside archives, where unparsable TOML falls back to the line check.
+ */
+export function checkToml(text: string, id: RouteId, name: string, uvFile = false, lenient = false) {
+  let doc: any;
+  try {
+    doc = toml(text);
+  } catch {
+    if (lenient) return checkConfig(text, id, name);
+    conflict();
+  }
+  const uv = uvFile ? doc : doc.tool?.uv;
+  if (doc.tool?.poetry?.source || doc.tool?.pdm?.source) conflict();
+  if (uv?.index !== undefined) {
+    if (!Array.isArray(uv.index)) conflict();
+    for (const entry of uv.index) {
+      const urls = [entry?.url, entry?.["publish-url"]].filter((u) => u !== undefined);
+      const route = entry?.explicit === true ? "python" : id;
+      if (typeof entry?.url !== "string" || urls.some((u) => typeof u !== "string" || !publicUrl(u, route)))
+        conflict();
+    }
+  }
+  for (const k of ["index-url", "extra-index-url", "default-index", "publish-url", "find-links"]) {
+    if (uv?.[k] !== undefined && (typeof uv[k] !== "string" || !publicUrl(uv[k], id))) conflict();
+  }
+  if (
+    doc.project?.name &&
+    normalize(doc.project.name) === normalize(name) &&
+    doc.project.classifiers?.some((v: string) => v.startsWith("Private ::"))
+  )
+    conflict();
+  // The index tables were checked above; every other line still gets the generic check.
+  const header = uvFile ? /^\s*\[\[\s*index\s*\]\]/ : /^\s*\[\[\s*tool\.uv\.index\s*\]\]/;
+  let skip = false;
+  const rest = text.split(/\r?\n/).filter((line) => {
+    if (/^\s*\[/.test(line)) skip = header.test(line);
+    return !skip;
+  });
+  checkConfig(rest.join("\n"), id, name);
+}
+/** ~/.pypirc may name both public indexes: each `repository` must be public, and match its own section. */
+function checkPypirc(text: string, id: RouteId, name: string) {
+  let section = "";
+  for (const line of text.split(/\r?\n/)) {
+    const head = line.match(/^\s*\[([^\]]+)\]/);
+    if (head) section = head[1].trim().toLowerCase();
+    const m = line.match(/^\s*repository\s*[:=]\s*(.*?)\s*$/i);
+    if (m && !publicUrl(m[1], section === "pypi" || section === "testpypi" ? section : "python")) conflict();
+  }
+  checkConfig(text, id, name);
+}
+function checkFile(kind: string, text: string, id: RouteId, name: string) {
+  if (kind === "pyproject.toml" || kind === "uv.toml") checkToml(text, id, name, kind === "uv.toml");
+  else if (kind === ".pypirc") checkPypirc(text, id, name);
+  else checkConfig(text, id, name);
+}
+export function guard(ctx: ToolContext, path: string, id: RouteId, name: string) {
   const env = ctx.config.env;
+  const home = ctx.platform.homeDir;
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
-    if (
+    // These name a configuration file, not a registry: check what the file routes to.
+    const kind =
       id === "npm"
-        ? /^(npm_config_(.*registry|userconfig|globalconfig)|yarn_npm_.*registry_server)$/i.test(key)
-        : /^(pip_(.*index.*|find_links|config_file)|uv_(.*index.*|publish_url|config_file)|twine_(repository.*|config_file))$/i.test(
-            key,
-          )
+        ? /^npm_config_(userconfig|globalconfig)$/i.test(key) && "npmrc"
+        : (key.match(/^(pip|uv|twine)_config_file$/i)?.[1].toLowerCase() ?? false);
+    if (kind) {
+      const file = expandHome(value, home);
+      if (!existsSync(file)) continue;
+      let text: string;
+      try {
+        text = readFileSync(file, "utf8");
+      } catch {
+        conflict();
+      }
+      checkFile(kind === "uv" ? "uv.toml" : kind === "twine" ? ".pypirc" : kind, text, id, name);
+    } else if (
+      id === "npm"
+        ? /^(npm_config_.*registry|yarn_npm_.*registry_server)$/i.test(key)
+        : /^(pip_(.*index.*|find_links)|uv_(.*index.*|publish_url)|twine_repository.*)$/i.test(key)
     ) {
       if (!publicUrl(value, id)) conflict();
     }
   }
-  const home = ctx.platform.homeDir;
   const dirs = new Set([
     join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "pip"),
     join(env.XDG_CONFIG_HOME ?? join(home, ".config"), "uv"),
@@ -114,31 +188,7 @@ export function guard(ctx: ToolContext, path: string, id: RegistryId, name: stri
       : ["pyproject.toml", "uv.toml", "pip.conf", "pip.ini", "setup.cfg", ".pypirc"]) {
       const file = join(d, f);
       if (!existsSync(file)) continue;
-      const text = readFileSync(file, "utf8");
-      if (f === "pyproject.toml" || f === "uv.toml") {
-        let doc: any;
-        try {
-          doc = toml(text);
-        } catch {
-          conflict();
-        }
-        const uv = f === "uv.toml" ? doc : doc.tool?.uv;
-        if (uv?.index || doc.tool?.poetry?.source || doc.tool?.pdm?.source) conflict();
-        for (const k of ["index-url", "extra-index-url", "default-index", "publish-url", "find-links"]) {
-          if (uv?.[k] !== undefined && (typeof uv[k] !== "string" || !publicUrl(uv[k], id))) conflict();
-        }
-        if (
-          doc.project?.name &&
-          normalize(doc.project.name) === normalize(name) &&
-          doc.project.classifiers?.some((v: string) => v.startsWith("Private ::"))
-        )
-          conflict();
-      }
-      checkConfig(
-        f === ".pypirc" ? text.replace(/^\s*repository\s*=/gim, "repository-url=") : text,
-        id,
-        name,
-      );
+      checkFile(f, readFileSync(file, "utf8"), id, name);
     }
     if (id === "npm" && existsSync(join(d, "package.json"))) {
       let pkg: { name?: string; private?: boolean; publishConfig?: { registry?: string; access?: string } };

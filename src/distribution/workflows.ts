@@ -15,6 +15,10 @@ const setupPython = "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d870
 const upload = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02";
 const download = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093";
 const publish = "pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086";
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  return value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+}
 export function generate(targets: Target[]) {
   const jobs: Record<string, unknown> = {};
   for (const [i, t] of targets.entries()) {
@@ -161,7 +165,11 @@ export function validate(text: string, targets: Target[] = []) {
     const pyDestination = pyStep?.with?.["repository-url"] ?? registries.pypi.upload;
     if (pyStep && ![registries.pypi.upload, registries.testpypi.upload].includes(pyDestination))
       issues.push("Unsupported Python upload destination");
-    if (/--registry[ =](?!https:\/\/registry\.npmjs\.org\/(?:\s|"))/.test(body))
+    // Read the raw step text: in the JSON form a line ending is the two characters \n, not whitespace.
+    const flags = strings(steps).flatMap((s) =>
+      [...s.matchAll(/--registry(?:=|\s+)(\S*)/g)].map((m) => m[1]),
+    );
+    if (flags.some((v) => v.replace(/^["']|["']$/g, "").replace(/\/$/, "") !== "https://registry.npmjs.org"))
       issues.push("Unsupported npm registry");
     if (!job.if?.includes("github.ref_type") || !job.if.includes("tag"))
       issues.push("Require tag-scoped publication");

@@ -12,9 +12,14 @@ export async function credential(ctx: ToolContext, id: RegistryId, args: Credent
   const key = args.token_env ?? registries[id].tokenEnv;
   let value = env[key];
   if (args.demurely_ref) {
-    const r = await temporary((dir) =>
-      ctx.runner.run("demurely", ["--keyring", "resolve", args.demurely_ref!], isolated(dir)),
-    );
+    // A keyring lookup needs the real home: macOS finds the login keychain through HOME.
+    const r = await temporary((dir) => {
+      const opts = isolated(dir);
+      return ctx.runner.run("demurely", ["--keyring", "resolve", args.demurely_ref!], {
+        ...opts,
+        env: { ...opts.env, HOME: ctx.platform.homeDir },
+      });
+    });
     if (!ok(r)) fail("Demurely could not resolve the keyring reference.");
     value = r.stdout.trim();
   } else if (!args.token_env && !value && id === "npm") {
@@ -46,6 +51,7 @@ export async function npm(
     [...argv, "--registry=" + registries.npm.upload, "--ignore-scripts", "--json"],
     { ...opts, env: { ...opts.env, NPM_TOKEN: token }, secrets: [token] },
   );
+  if (r.spawnError) fail("npm could not be started. Check that npm is on the MCP server's PATH.");
   if (!ok(r))
     fail(
       "npm command failed or session expired. Run npm login locally. Complete approval and 2FA on npmjs.com, then retry verify. Never send credentials or approval links.",
