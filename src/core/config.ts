@@ -93,7 +93,7 @@ export class ConfigStore {
 
   constructor(
     private readonly home: string,
-    private readonly env: NodeJS.ProcessEnv = process.env,
+    readonly env: NodeJS.ProcessEnv = process.env,
     dir?: string,
   ) {
     this.dir = dir ?? defaultConfigDir(home);
