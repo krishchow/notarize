@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import {
   isExtensionId,
   publicKeyDerFromManifestKey,
 } from "../chrome/extension-id";
-import { loadExtensionSource } from "../chrome/source";
+import { extensionSourceFromArchive } from "../chrome/source";
 import {
   ChromeWebStoreClient,
   type CwsItemStatus,
@@ -192,11 +193,14 @@ export const chromeWebStoreTool = defineTool({
     if (args.action === "auth_status") {
       const cfg = await ctx.config.loadChromeWebStore();
       const d = await ctx.config.describeChromeWebStore(args.profile);
+      const keyExists =
+        !!d.serviceAccountKeyPath &&
+        (await pathExists(expandHome(d.serviceAccountKeyPath, ctx.platform.homeDir)));
       const credentials = d.serviceAccountKeyPath
-        ? `service account key at ${d.serviceAccountKeyPath}${(await pathExists(expandHome(d.serviceAccountKeyPath, ctx.platform.homeDir))) ? "" : " (FILE NOT FOUND)"}`
+        ? `service account key at ${d.serviceAccountKeyPath}${keyExists ? "" : " (FILE NOT FOUND)"}`
         : `OAuth refresh token from ${d.env.clientId} (${d.envSet.clientId ? "set" : "NOT SET"}), ${d.env.clientSecret} (${d.envSet.clientSecret ? "set" : "NOT SET"}), ${d.env.refreshToken} (${d.envSet.refreshToken ? "set" : "NOT SET"})`;
       const ready =
-        !!d.publisherId && (d.serviceAccountKeyPath ? true : Object.values(d.envSet).every(Boolean));
+        !!d.publisherId && (d.serviceAccountKeyPath ? keyExists : Object.values(d.envSet).every(Boolean));
       return {
         summary: `Publisher: ${d.publisherId ?? "not configured"} (source: ${d.source})\nDefault item: ${d.itemId ?? "none"}\nCredentials: ${credentials}\nSaved profiles: ${Object.keys(cfg.profiles).join(", ") || "(none)"}${cfg.defaultProfile ? ` (default: ${cfg.defaultProfile})` : ""}`,
         data: {
@@ -311,6 +315,8 @@ export const chromeWebStoreTool = defineTool({
       };
     }
 
+    // Bind defaults as well as explicit arguments to the approved destination.
+    const destination = { ...args, publisherId: client.publisherId, itemId };
     if (args.action === "upload") {
       if (!args.path) throw new ToolError("path is required: the .zip to upload.");
       const file = await resolveUserPath(ctx, args.path);
@@ -322,7 +328,9 @@ export const chromeWebStoreTool = defineTool({
       const size = (await stat(file)).size;
       if (size > MAX_PACKAGE_BYTES)
         throw new ToolError("The package is over the Chrome Web Store's 2 GB limit.");
-      const src = await loadExtensionSource(file);
+      const bytes = await readFile(file);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const src = await extensionSourceFromArchive(file, bytes);
       const report = await analyzeExtension(src, "web-store");
       const errors = report.findings.filter((f) => f.severity === "error");
       if (errors.length)
@@ -335,7 +343,7 @@ export const chromeWebStoreTool = defineTool({
       return withConfirmation(
         ctx,
         extra,
-        args,
+        { ...destination, digest },
         async () => {
           const warnings = report.findings.filter((f) => f.severity === "warning").map((f) => f.message);
           // Best effort: tell the user now when the version will not be accepted.
@@ -373,12 +381,12 @@ export const chromeWebStoreTool = defineTool({
             destructive: true,
             warnings,
             notes: [
+              `Package SHA-256: ${digest}`,
               "This replaces the item's draft package. Nothing is submitted for review until chrome_web_store action=publish.",
             ],
           };
         },
         async () => {
-          const bytes = await readFile(file);
           const job = await ctx.jobs.runWithDeadline(
             "chrome-web-store-upload",
             `Upload ${basename(file)} to the Chrome Web Store`,
@@ -388,7 +396,7 @@ export const chromeWebStoreTool = defineTool({
               j.progress(`Uploading ${basename(file)}`);
               const res = await client.upload(itemId, bytes, ext === ".crx" ? basename(file) : undefined);
               let state = res.uploadState ?? "UPLOAD_STATE_UNSPECIFIED";
-              let version = res.crxVersion;
+              const version = res.crxVersion ?? report.version;
               const deadline = Date.now() + UPLOAD_POLL_LIMIT_MS;
               while (state === "IN_PROGRESS" && Date.now() < deadline && !j.signal.aborted) {
                 j.progress("The Chrome Web Store is processing the package");
@@ -396,7 +404,6 @@ export const chromeWebStoreTool = defineTool({
                 if (j.signal.aborted) break;
                 const s = await client.fetchStatus(itemId);
                 state = s.lastAsyncUploadState ?? state;
-                version ??= versionsOf(s.submittedItemRevisionStatus)[0];
               }
               if (state !== "SUCCEEDED")
                 return {
@@ -410,7 +417,7 @@ export const chromeWebStoreTool = defineTool({
                 };
               return {
                 summary: `Uploaded ${basename(file)} to item ${itemId}${version ? ` as version ${version}` : ""}. It is a draft: nothing is in review or published yet.`,
-                data: { item_id: itemId, upload_state: state, version: version ?? report.version },
+                data: { item_id: itemId, upload_state: state, version },
                 next_steps: ["chrome_web_store action=publish (submits the draft for review)"],
               };
             },
@@ -433,15 +440,17 @@ export const chromeWebStoreTool = defineTool({
     return withConfirmation(
       ctx,
       extra,
-      args,
+      destination,
       async () => {
         const warnings: string[] = [VISIBILITY_NOTE];
+        let immediate = !!body.skipReview && body.publishType === "DEFAULT_PUBLISH";
         const notes: string[] = [];
         try {
           const current = await client.fetchStatus(itemId);
           notes.push(
             `Now — published: ${revision(current.publishedItemRevisionStatus)}; submitted: ${revision(current.submittedItemRevisionStatus)}.`,
           );
+          if (current.submittedItemRevisionStatus?.state === "STAGED") immediate = true;
           if (current.submittedItemRevisionStatus?.state === "PENDING_REVIEW")
             warnings.unshift("A submission is already in review.");
         } catch (e) {
@@ -450,20 +459,25 @@ export const chromeWebStoreTool = defineTool({
           );
         }
         return {
-          title: `Submit Chrome Web Store item ${itemId} for review and publication`,
+          title: immediate
+            ? `Publish Chrome Web Store item ${itemId} (may go live immediately)`
+            : `Submit Chrome Web Store item ${itemId} for review and publication`,
           steps: [
             {
               description: `POST /v2/${client.itemName(itemId)}:publish ${JSON.stringify(body)} (credentials: ${resolved.source})`,
             },
             {
-              description:
-                body.publishType === "STAGED_PUBLISH"
+              description: immediate
+                ? "This can release the item immediately to its audience without another review."
+                : body.publishType === "STAGED_PUBLISH"
                   ? "After approval the version is held as STAGED until it is published again"
                   : "After approval the version goes live to the item's audience without another step",
             },
           ],
           destructive: true,
-          warnings,
+          warnings: immediate
+            ? ["A staged or review-exempt release can go live immediately.", ...warnings]
+            : warnings,
           notes,
         };
       },

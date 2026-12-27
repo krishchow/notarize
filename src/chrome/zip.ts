@@ -70,10 +70,14 @@ export function readZip(buf: Buffer): ZipEntry[] {
         const start =
           localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
         const raw = buf.subarray(start, start + compressedSize);
+        if (raw.length !== compressedSize || (method === 0 && compressedSize !== size))
+          throw bad(`inconsistent size for ${name}`);
         if (method === 0) return Buffer.from(raw);
         if (method !== 8) throw bad(`${name} uses unsupported compression method ${method}`);
         try {
-          return inflateRawSync(raw, { maxOutputLength: maxBytes });
+          const data = inflateRawSync(raw, { maxOutputLength: Math.max(1, size) });
+          if (data.length !== size) throw bad(`inconsistent size for ${name}`);
+          return data;
         } catch {
           throw bad(`${name} does not inflate`);
         }

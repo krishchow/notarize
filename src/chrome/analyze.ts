@@ -52,7 +52,9 @@ const strings = (v: unknown): string[] =>
 function validVersion(version: string): boolean {
   const parts = version.split(".");
   if (parts.length < 1 || parts.length > 4) return false;
-  return parts.every((p) => /^(0|[1-9]\d{0,4})$/.test(p) && Number(p) <= 65535);
+  return (
+    parts.some((p) => p !== "0") && parts.every((p) => /^(0|[1-9]\d{0,4})$/.test(p) && Number(p) <= 65535)
+  );
 }
 
 function cleanRef(ref: string): string {
@@ -233,7 +235,7 @@ export async function analyzeExtension(
     findings.push(
       finding(
         "error",
-        `version "${report.version}" is not valid: use one to four dot-separated integers from 0 to 65535, with no leading zeros.`,
+        `version "${report.version}" is not valid: use one to four dot-separated integers from 0 to 65535, with no leading zeros and at least one nonzero component.`,
         'Put a display string such as "1.2.0-beta" in version_name instead.',
       ),
     );
@@ -297,7 +299,10 @@ export async function analyzeExtension(
       ? m.content_security_policy
       : m.content_security_policy?.extension_pages;
   if (report.manifestVersion === 3 && typeof csp === "string") {
-    const scriptSrc = /(?:^|;)\s*(?:script-src|default-src)\s([^;]*)/i.exec(csp)?.[1] ?? "";
+    const scriptSrc =
+      /(?:^|;)\s*script-src\b(?=\s|;|$)([^;]*)/i.exec(csp)?.[1] ??
+      /(?:^|;)\s*default-src\b(?=\s|;|$)([^;]*)/i.exec(csp)?.[1] ??
+      "";
     if (/https?:\/\/(?!localhost|127\.0\.0\.1)/i.test(scriptSrc) || /'unsafe-eval'/.test(scriptSrc))
       findings.push(
         finding(

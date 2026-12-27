@@ -105,6 +105,14 @@ describe("zip", () => {
     expect(() => back[0].data(100)).toThrow(/larger than 100 bytes/);
   });
 
+  it("rejects inconsistent stored entry sizes", () => {
+    const zip = writeZip([{ name: "a", data: Buffer.from("abc") }]);
+    const offset = zip.readUInt32LE(zip.length - 6);
+    expect(zip.readUInt16LE(offset + 10)).toBe(0);
+    zip.writeUInt32LE(1, offset + 24);
+    expect(() => readZip(zip)[0].data(1)).toThrow(/inconsistent size/);
+  });
+
   it("refuses something that is not a zip", () => {
     expect(() => readZip(Buffer.from("hello world, definitely not an archive"))).toThrow(
       /Chrome extension package: not a readable zip archive/,
@@ -161,6 +169,43 @@ describe("CRX3", () => {
 });
 
 describe("extension analysis", () => {
+  it("rejects symlinks to files or directories outside the root", async () => {
+    const other = await makeExtension();
+    for (const target of [other, join(other, "manifest.json")]) {
+      const dir = await makeExtension();
+      await symlink(target, join(dir, "linked"));
+      await expect(loadExtensionSource(dir)).rejects.toThrow(/links outside/);
+    }
+  });
+
+  it("requires a nonzero version component and respects explicit script-src", async () => {
+    for (const version of ["0", "0.0.0.0", "0.1"]) {
+      const dir = await makeExtension(
+        {},
+        {
+          ...MANIFEST,
+          version,
+          content_security_policy: {
+            extension_pages: "default-src https://example.org; script-src 'self'; object-src 'self'",
+          },
+        },
+      );
+      const errors = messages(await analyzeExtension(await loadExtensionSource(dir)), "error");
+      expect(errors).not.toContain("insecure CSP");
+      expect(errors.includes("nonzero")).toBe(version !== "0.1");
+    }
+    const dir = await makeExtension(
+      {},
+      {
+        ...MANIFEST,
+        content_security_policy: { extension_pages: "default-src 'self'; script-src 'unsafe-eval'" },
+      },
+    );
+    expect(messages(await analyzeExtension(await loadExtensionSource(dir)), "error")).toContain(
+      "insecure CSP",
+    );
+  });
+
   it("reads a clean Manifest V3 folder and says the ID is not pinned", async () => {
     const dir = await makeExtension(
       { "sw.js": "self.addEventListener('install', () => {});", "icon128.png": "png" },

@@ -98,7 +98,7 @@ The tool uses the v2 API (`chromewebstore.googleapis.com`). The older v1.1 API l
 
 ## Plan + confirm
 
-As everywhere in this server: a tool that changes something returns a PREVIEW and a `confirm_token` first. Show the preview, then repeat the identical call with the token once the user has agreed. Here that covers replacing a file, generating a key, signing a CRX, opening the browser and writing the clipboard, saving a profile, uploading and publishing. Uploads and publishes are marked destructive: they affect the publisher account and are never auto-confirmed under the `safe` policy.
+As everywhere in this server: a tool that changes something returns a PREVIEW and a `confirm_token` first. Show the preview, then repeat the identical call with the token once the user has agreed. Here that covers creating or replacing a file, generating a key, signing a CRX, opening the browser and writing the clipboard, saving a profile, uploading and publishing. Uploads, publishes and launching a supplied helper are marked destructive and are never auto-confirmed under the `safe` policy. Keep symlink targets inside the extension folder.
 
 ## When something fails
 

@@ -346,9 +346,9 @@ export class ConfigStore {
       let key: { type?: string; client_email?: string; private_key?: string };
       try {
         key = JSON.parse(await readFile(keyPath, "utf8"));
-      } catch (e) {
+      } catch {
         throw new ToolError(
-          `Chrome Web Store credentials: cannot read the service account key at ${keyPath}: ${(e as Error).message}`,
+          `Chrome Web Store credentials: cannot read the service account key at ${keyPath}. Check file access and JSON syntax.`,
         );
       }
       if (key.type !== "service_account" || !key.client_email || !key.private_key)

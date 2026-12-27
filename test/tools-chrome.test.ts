@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -142,7 +142,7 @@ describe("chrome_extension_package", () => {
     );
     const { ctx } = await makeCtx({ isMac: false });
     const client = await connect(ctx);
-    const r = await call(client, "chrome_extension_package", {
+    const { result: r } = await callConfirmed(client, "chrome_extension_package", {
       action: "zip",
       path: dir,
       include_source_maps: false,
@@ -176,6 +176,49 @@ describe("chrome_extension_package", () => {
     const { result } = await callConfirmed(client, "chrome_extension_package", { action: "zip", path: dir });
     expect(result.data.key_stripped).toBe(false);
     expect(result.text).toMatch(/⚠ manifest\.json has a key/);
+  });
+
+  it("previews creation and refuses a new file that appeared after the preview", async () => {
+    const { ctx, home } = await makeCtx();
+    const client = await connect(ctx);
+    const output_path = join(home, "out.zip");
+    const args = { action: "zip", path: await makeExtension(), output_path };
+    const preview = await call(client, "chrome_extension_package", args);
+    expect(preview.data.status).toBe("preview");
+    expect(existsSync(output_path)).toBe(false);
+    await writeFile(output_path, "other");
+    const changed = await call(client, "chrome_extension_package", {
+      ...args,
+      confirm_token: preview.data.confirm_token,
+    });
+    expect(changed.isError).toBe(true);
+    expect(await readFile(output_path, "utf8")).toBe("other");
+  });
+
+  it("excludes the actual signing key and aliases and refuses to overwrite it", async () => {
+    const { ctx } = await makeCtx();
+    const client = await connect(ctx);
+    const path = await makeExtension();
+    const key_path = join(path, "signing.key");
+    await callConfirmed(client, "chrome_extension_package", {
+      action: "generate_key",
+      output_path: key_path,
+    });
+    const original = await readFile(key_path);
+    const alias = join(path, "alias.txt");
+    await symlink(key_path, alias);
+    const args = { action: "crx", path, key_path };
+    const { result } = await callConfirmed(client, "chrome_extension_package", args);
+    expect(readZip(parseCrx(await readFile(result.data.output)).zip).map((e) => e.name)).toEqual([
+      "icon.png",
+      "manifest.json",
+      "sw.js",
+    ]);
+    for (const output_path of [key_path, alias]) {
+      const refused = await call(client, "chrome_extension_package", { ...args, output_path });
+      expect(refused.text).toContain("would overwrite the signing key");
+    }
+    expect(await readFile(key_path)).toEqual(original);
   });
 
   it("refuses to package a folder with no manifest at its root", async () => {
@@ -405,6 +448,18 @@ describe("chrome_extension_install", () => {
     ]);
   });
 
+  it("never starts a supplied helper under safe auto-confirmation", async () => {
+    const { ctx, runner, home } = await makeCtx({ policy: parseAutoConfirm("safe") });
+    const helper_path = join(home, "helper");
+    await writeFile(helper_path, "");
+    const r = await call(await connect(ctx), "chrome_extension_install", {
+      path: await makeExtension(),
+      helper_path,
+    });
+    expect(r.data).toMatchObject({ status: "preview", destructive: true });
+    expect(runner.calls).toHaveLength(0);
+  });
+
   it("reads only the developer-mode flag from Preferences", async () => {
     const { home } = await makeCtx();
     expect(await readDeveloperMode(await prefs(home, true))).toBe("on");
@@ -456,6 +511,80 @@ describe("chrome_web_store", () => {
     expect(missing.text).toMatch(
       /Chrome Web Store credentials: CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN are not set/,
     );
+  });
+
+  it("reports a missing key as unready and hides malformed credential contents", async () => {
+    const { ctx, home } = await makeCtx({ env: CWS_SECRETS });
+    const client = await connect(ctx);
+    const key = join(home, "service.json");
+    await ctx.config.saveChromeWebStoreProfile(
+      "test",
+      { publisherId: PUBLISHER, itemId: PUBLISHED_ID, serviceAccountKeyPath: key },
+      true,
+    );
+    const ready = await call(client, "chrome_web_store", { action: "auth_status" });
+    expect(ready.data.ready).toBe(false);
+    await writeFile(key, "EXAMPLE_SECRET_VALUE");
+    const r = await call(client, "chrome_web_store", { action: "status" });
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r)).not.toContain("EXAMPLE_SECRET");
+  });
+
+  it("invalidates approvals when the default publisher or item changes", async () => {
+    const google = fakeGoogle();
+    const { ctx } = await makeCtx({ env: CWS_SECRETS, fetch: google.fetch });
+    const client = await connect(ctx);
+    const original = { publisherId: PUBLISHER, itemId: PUBLISHED_ID };
+    for (const args of [{ action: "upload", path: await uploadZip() }, { action: "publish" }]) {
+      for (const change of [{ publisherId: "other" }, { itemId: "a".repeat(32) }]) {
+        await ctx.config.saveChromeWebStoreProfile("test", original, true);
+        const preview = await call(client, "chrome_web_store", args);
+        await ctx.config.saveChromeWebStoreProfile("test", { ...original, ...change }, true);
+        const r = await call(client, "chrome_web_store", {
+          ...args,
+          confirm_token: preview.data.confirm_token,
+        });
+        expect(r.text).toContain("confirm_token does not match");
+      }
+    }
+    expect(google.requests.some((q) => q.method === "POST" && q.host.startsWith("chromewebstore"))).toBe(
+      false,
+    );
+  });
+
+  it("requires a fresh upload approval when bytes change at the same path", async () => {
+    const { client, google } = await storeSetup();
+    const args = { action: "upload", path: await uploadZip() };
+    const preview = await call(client, "chrome_web_store", args);
+    await writeFile(args.path, await readFile(await uploadZip({ ...MANIFEST, permissions: ["tabs"] })));
+    const r = await call(client, "chrome_web_store", { ...args, confirm_token: preview.data.confirm_token });
+    expect(r.text).toContain("confirm_token does not match");
+    expect(google.requests.some((q) => q.path.endsWith(":upload"))).toBe(false);
+  });
+
+  it("distinguishes the async draft version from an earlier submission", async () => {
+    const { client } = await storeSetup({
+      [`GET /v2/${ITEM}:fetchStatus`]: { body: status },
+      [`POST /upload/v2/${ITEM}:upload`]: { body: { uploadState: "IN_PROGRESS" } },
+    });
+    const { result } = await callConfirmed(client, "chrome_web_store", {
+      action: "upload",
+      path: await uploadZip(),
+    });
+    expect(result.data.version).toBe("1.4.0");
+  }, 10000);
+
+  it("warns about immediate release for staged and review-exempt items", async () => {
+    for (const skip_review of [true, false]) {
+      const { client } = await storeSetup({
+        [`GET /v2/${ITEM}:fetchStatus`]: {
+          body: skip_review ? {} : { submittedItemRevisionStatus: { state: "STAGED" } },
+        },
+      });
+      const r = await call(client, "chrome_web_store", { action: "publish", skip_review });
+      expect(r.data.destructive).toBe(true);
+      expect(r.text).toContain("go live immediately");
+    }
   });
 
   it("shows an item's published and submitted revisions and the key that pins its ID", async () => {

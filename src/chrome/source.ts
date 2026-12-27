@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { ToolError } from "../core/result";
 import { type CrxInfo, isCrx, parseCrx } from "./crx";
 import { readZip } from "./zip";
@@ -9,6 +9,8 @@ export interface ExtensionFile {
   /** Forward-slash path relative to the extension root. */
   name: string;
   size: number;
+  /** Filesystem identity for excluding the signing key, including aliases. */
+  identity?: string;
   read(maxBytes?: number): Promise<Buffer>;
 }
 
@@ -33,14 +35,20 @@ const MAX_DEPTH = 32;
 async function walk(root: string, rel = "", out: ExtensionFile[] = [], depth = 0): Promise<ExtensionFile[]> {
   for (const entry of await readdir(join(root, rel), { withFileTypes: true })) {
     const name = rel ? `${rel}/${entry.name}` : entry.name;
-    const abs = join(root, name);
+    let abs = join(root, name);
+    if (entry.isSymbolicLink()) {
+      abs = await realpath(abs);
+      const target = relative(root, abs);
+      if (isAbsolute(target) || target === ".." || target.startsWith(`..${sep}`))
+        throw new ToolError(`Chrome extension package: ${name} links outside the extension folder.`);
+    }
     // Chrome reads through symlinks, so a linked file or folder is part of the extension.
     const info = await stat(abs).catch(() => undefined);
     if (!info) continue;
     if (info.isDirectory()) {
       if (depth < MAX_DEPTH) await walk(root, name, out, depth + 1);
     } else if (info.isFile()) {
-      out.push({ name, size: info.size, read: () => readFile(abs) });
+      out.push({ name, size: info.size, identity: `${info.dev}:${info.ino}`, read: () => readFile(abs) });
     }
     if (out.length > MAX_FILES)
       throw new ToolError(`Chrome extension package: more than ${MAX_FILES} files under ${root}.`, {
@@ -116,7 +124,7 @@ export async function extensionSourceFromArchive(path: string, buf: Buffer): Pro
 
 export async function loadExtensionSource(path: string): Promise<ExtensionSource> {
   if ((await stat(path)).isDirectory())
-    return withManifest({ kind: "directory", path, files: await walk(path) });
+    return withManifest({ kind: "directory", path, files: await walk(await realpath(path)) });
   return extensionSourceFromArchive(path, await readFile(path));
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { analyzeExtension, DISTRIBUTION_TARGETS, type ExtensionReport } from "../chrome/analyze";
@@ -180,7 +180,13 @@ function requireKey(manifest: Record<string, unknown>): string {
 /** What goes into a package built from a folder, and what was left out and why. */
 export async function collectPackageFiles(
   src: ExtensionSource,
-  opts: { includeSourceMaps: boolean; stripKey: boolean; exclude: string[]; outputPath?: string },
+  opts: {
+    includeSourceMaps: boolean;
+    stripKey: boolean;
+    exclude: string[];
+    outputPath?: string;
+    keyIdentity?: string;
+  },
 ): Promise<{ inputs: ZipInput[]; excluded: { file: string; why: string }[]; keyStripped: boolean }> {
   const inputs: ZipInput[] = [];
   const excluded: { file: string; why: string }[] = [];
@@ -192,19 +198,22 @@ export async function collectPackageFiles(
   let keyStripped = false;
   for (const f of src.files) {
     const segments = f.name.split("/");
-    const why = segments.some((s) => s.startsWith("."))
-      ? "dotfile"
-      : segments[0] === "_metadata" || segments[0] === "__MACOSX"
-        ? "reserved name"
-        : f.name === outRel
-          ? "the output file itself"
-          : /\.pem$/i.test(f.name)
-            ? "a .pem key must never ship inside the package"
-            : !opts.includeSourceMaps && f.name.endsWith(".map")
-              ? "source map"
-              : userExcludes.some((e) => f.name === e || f.name.startsWith(`${e}/`))
-                ? "exclude"
-                : undefined;
+    const why =
+      opts.keyIdentity && f.identity === opts.keyIdentity
+        ? "signing key"
+        : segments.some((s) => s.startsWith("."))
+          ? "dotfile"
+          : segments[0] === "_metadata" || segments[0] === "__MACOSX"
+            ? "reserved name"
+            : f.name === outRel
+              ? "the output file itself"
+              : /\.pem$/i.test(f.name)
+                ? "a .pem key must never ship inside the package"
+                : !opts.includeSourceMaps && f.name.endsWith(".map")
+                  ? "source map"
+                  : userExcludes.some((e) => f.name === e || f.name.startsWith(`${e}/`))
+                    ? "exclude"
+                    : undefined;
     if (why) {
       excluded.push({ file: f.name, why });
       continue;
@@ -237,7 +246,7 @@ const sha256 = (buf: Uint8Array) => createHash("sha256").update(buf).digest("hex
 export const chromeExtensionPackageTool = defineTool({
   name: "chrome_extension_package",
   title: "Build a Chrome Web Store zip or a CRX3, or generate an extension key",
-  description: `action=zip: build the Chrome Web Store upload from an extension folder: a plain zip with manifest.json at the root, without dotfiles, .pem keys, _metadata or __MACOSX, optionally without source maps (include_source_maps=false) or extra paths (exclude). It inspects the result as a Web Store upload and flags a \`key\` or \`update_url\`; strip_key=true writes the zip's manifest without \`key\` and leaves the source alone. A new file is written directly; replacing one needs confirmation. action=crx (confirm): sign a folder or zip as a CRX3 with an RSA private key (key_path, the .pem). The format is written here in Node rather than by launching Chrome, and the result is read back and its signature verified. ${CRX_INSTALLABILITY} action=generate_key (confirm): create a new RSA-2048 private key at output_path (mode 0600, never overwrites a file) and return the \`key\` string for manifest.json and the extension ID it fixes; the private key itself is never returned. Keep the .pem outside the extension folder and out of version control: whoever holds it can sign updates as this extension.`,
+  description: `action=zip: build the Chrome Web Store upload from an extension folder: a plain zip with manifest.json at the root, without dotfiles, .pem keys, _metadata or __MACOSX, optionally without source maps (include_source_maps=false) or extra paths (exclude). It inspects the result as a Web Store upload and flags a \`key\` or \`update_url\`; strip_key=true writes the zip's manifest without \`key\` and leaves the source alone. Creating or replacing a zip requires confirmation. Symlinks must stay inside the extension folder. action=crx (confirm): sign a folder or zip as a CRX3 with an RSA private key (key_path, the .pem). The format is written here in Node rather than by launching Chrome, and the result is read back and its signature verified. ${CRX_INSTALLABILITY} action=generate_key (confirm): create a new RSA-2048 private key at output_path (mode 0600, never overwrites a file) and return the \`key\` string for manifest.json and the extension ID it fixes; the private key itself is never returned. Keep the .pem outside the extension folder and out of version control: whoever holds it can sign updates as this extension.`,
   mutating: true,
   input: {
     action: z.enum(["zip", "crx", "generate_key"]),
@@ -333,6 +342,19 @@ export const chromeExtensionPackageTool = defineTool({
     if (out === path) throw new ToolError("output_path is the input file.");
     const exists = await pathExists(out);
     const fromFolder = src.kind === "directory";
+    if (args.action === "crx" && !args.key_path)
+      throw new ToolError("key_path is required for action=crx: the RSA private key (.pem).", {
+        hint: "Use the .pem written when the extension was first packed, or chrome_extension_package action=generate_key.",
+      });
+    const keyPath = args.action === "crx" ? await resolveUserPath(ctx, args.key_path!) : undefined;
+    const identity = async (file: string) => {
+      const info = await stat(file);
+      return `${info.dev}:${info.ino}`;
+    };
+    const keyIdentity = keyPath && (await identity(keyPath));
+    const outputIdentity = exists ? await identity(out) : undefined;
+    if (keyIdentity && keyIdentity === outputIdentity)
+      throw new ToolError("Chrome extension key: output_path would overwrite the signing key.");
     // Build the archive once per call: a preview reports exactly what the confirmed call will write.
     const built = fromFolder
       ? await collectPackageFiles(src, {
@@ -340,6 +362,7 @@ export const chromeExtensionPackageTool = defineTool({
           stripKey: !!args.strip_key,
           exclude: args.exclude ?? [],
           outputPath: out,
+          keyIdentity,
         })
       : undefined;
     if (built && !built.inputs.some((i) => i.name === "manifest.json"))
@@ -371,7 +394,7 @@ export const chromeExtensionPackageTool = defineTool({
     if (args.action === "zip") {
       const execute = async () => {
         if (exists) await rm(out, { force: true });
-        await writeFile(out, zip);
+        await writeFile(out, zip, { flag: "wx" });
         return {
           summary: `Created ${out} (${kb(zip.length)}, ${details.file_count} files${details.excluded.length ? `, ${details.excluded.length} left out` : ""}${details.key_stripped ? ", key removed from its manifest" : ""}).${findings.length ? `\n${formatFindings(findings)}` : ""}`,
           data: { output: out, bytes: zip.length, sha256: sha256(zip), ...details },
@@ -380,11 +403,10 @@ export const chromeExtensionPackageTool = defineTool({
             : [`chrome_web_store action=upload path=${JSON.stringify(out)}`],
         };
       };
-      if (!exists) return execute();
       return withConfirmation(
         ctx,
         extra,
-        args,
+        { ...args, out, outputIdentity },
         () => ({
           title: `Package ${basename(path)} → ${out}`,
           steps: [{ description: `Write a ${kb(zip.length)} zip of ${details.file_count} files` }],
@@ -395,11 +417,7 @@ export const chromeExtensionPackageTool = defineTool({
     }
 
     // crx
-    if (!args.key_path)
-      throw new ToolError("key_path is required for action=crx: the RSA private key (.pem).", {
-        hint: "Use the .pem written when the extension was first packed, or chrome_extension_package action=generate_key.",
-      });
-    const keyPath = await resolveUserPath(ctx, args.key_path);
+    if (!keyPath) throw new ToolError("key_path is required for action=crx.");
     const steps: PlanStep[] = [
       ...(fromFolder ? [{ description: `Zip ${details.file_count} files from ${path}` }] : []),
       {
@@ -410,7 +428,7 @@ export const chromeExtensionPackageTool = defineTool({
     return withConfirmation(
       ctx,
       extra,
-      args,
+      { ...args, out, outputIdentity, keyIdentity },
       () => ({
         title: `Sign ${basename(path)} as ${basename(out)}`,
         steps,
@@ -420,7 +438,7 @@ export const chromeExtensionPackageTool = defineTool({
       async () => {
         const { crx, extensionId } = buildCrx3(zip, await readFile(keyPath, "utf8"));
         if (exists) await rm(out, { force: true });
-        await writeFile(out, crx);
+        await writeFile(out, crx, { flag: "wx" });
         const check = parseCrx(await readFile(out));
         if (!check.proofs.some((p) => p.isExtensionKey && p.signatureValid))
           throw new ToolError(`Chrome extension package: ${out} did not verify after writing.`);
@@ -626,6 +644,7 @@ export const chromeExtensionInstallTool = defineTool({
       async () => {
         const developerMode = await readDeveloperMode(prefs);
         return {
+          destructive: !!helper,
           title: `Open ${app} on chrome://extensions to load ${name} unpacked`,
           steps: [
             { description: `Copy ${folder} to the clipboard (replaces what is there)`, command: "pbcopy" },
@@ -633,7 +652,7 @@ export const chromeExtensionInstallTool = defineTool({
             ...(helper
               ? [
                   cmdStep(
-                    "Start the drag-source panel",
+                    "Start the drag-source panel (runs the supplied executable with the server environment)",
                     helper,
                     dragSourceHelperArgs({ folder, name, browser, developerMode, preferencesPath: prefs }),
                   ),
