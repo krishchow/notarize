@@ -26,7 +26,19 @@
         "NOTARIZE_MCP_AUTO_CONFIRM",
         "NOTARIZE_MCP_FEEDBACK_ENDPOINT",
         "MCP_FEEDBACK_ENDPOINT",
-        "MCP_FEEDBACK_DISABLED"
+        "MCP_FEEDBACK_DISABLED",
+        "NPM_TOKEN",
+        "PYPI_TOKEN",
+        "TESTPYPI_TOKEN",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "UV_INDEX",
+        "UV_DEFAULT_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "NPM_CONFIG_REGISTRY",
+        "TWINE_REPOSITORY_URL",
+        "UV_PUBLISH_URL"
       ],
       "startup_timeout_sec": 60,
       "tool_timeout_sec": 300

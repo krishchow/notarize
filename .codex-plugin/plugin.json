@@ -1,7 +1,7 @@
 {
   "name": "notarize",
   "version": "2.0.1",
-  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped.",
+  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped. Includes Chrome extension, npm, PyPI and TestPyPI distribution.",
   "author": {
     "name": "krishchow"
   },
@@ -16,7 +16,11 @@
     "notarization",
     "app-store-connect",
     "testflight",
-    "mcp"
+    "mcp",
+    "npm",
+    "pypi",
+    "python",
+    "chrome"
   ],
   "skills": "./skills/",
   "mcpServers": "./codex.mcp.json",
@@ -27,8 +31,8 @@
   },
   "interface": {
     "displayName": "notarize",
-    "shortDescription": "Sign, notarize and ship Apple apps",
-    "longDescription": "Takes a macOS or iOS app from \"I have an app\" to a signed, notarized download, a TestFlight build or an App Store submission, for someone with zero Apple-platform context. Covers Xcode, SwiftPM, Electron, Tauri, Flutter, React Native/Expo and prebuilt .app/.dmg/.pkg/.ipa artifacts, and debugs the hard parts: entitlements, Gatekeeper (\"app is damaged\"), App Sandbox denials, TCC privacy permissions, notarization rejections and ITMS upload errors. Every action that changes anything returns a preview and a confirm token first, and long operations hand off to background jobs instead of blocking.",
+    "shortDescription": "Ship Apple apps, Chrome extensions and packages",
+    "longDescription": "Takes a macOS or iOS app from \"I have an app\" to a signed, notarized download, a TestFlight build or an App Store submission, for someone with zero Apple-platform context. Covers Xcode, SwiftPM, Electron, Tauri, Flutter, React Native/Expo and prebuilt .app/.dmg/.pkg/.ipa artifacts, and debugs the hard parts: entitlements, Gatekeeper (\"app is damaged\"), App Sandbox denials, TCC privacy permissions, notarization rejections and ITMS upload errors. Every action that changes anything returns a preview and a confirm token first, and long operations hand off to background jobs instead of blocking. Inspect, build, publish and verify npm and Python packages locally or through GitHub trusted publishing.",
     "developerName": "krishchow",
     "category": "Developer Tools",
     "capabilities": [
@@ -39,7 +43,7 @@
     "defaultPrompt": [
       "Notarize my Mac app and staple the ticket",
       "Debug why macOS says my app is damaged",
-      "Set up my App Store Connect API key"
+      "Review my npm and Python release artifacts"
     ],
     "brandColor": "#1D1D1F"
   }
