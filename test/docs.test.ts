@@ -155,10 +155,11 @@ describe("skill + docs", () => {
     expect(uris).toContain("notarize://catalog/errors");
     expect(uris).toContain("notarize://guides/testflight-feedback");
     expect(uris).toContain("notarize://guides/chrome-extension");
+    expect(uris).toContain("notarize://guides/package-distribution");
     expect(uris).toContain("notarize://guides/apple-platform-context");
     expect(uris).toContain("notarize://guides/apple-platform-context-iphone-18-pro");
     expect(uris).toContain("notarize://catalog/apple-features");
-    expect(uris.length).toBe(guideTopics(skillDir).length + 12);
+    expect(uris.length).toBe(guideTopics(skillDir).length + 13);
     const r = await client.readResource({ uri: "notarize://catalog/targets" });
     expect(JSON.parse((r.contents[0] as { text: string }).text)["mac-developer-id"].exportMethod).toBe(
       "developer-id",
