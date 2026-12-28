@@ -83,7 +83,17 @@ export async function smoke(
       }
     });
 }
-export async function get(ctx: ToolContext, url: string, max: number, bearer?: string) {
+/**
+ * Fetch with redirects refused. `stores` names file-store origins a provider is known to redirect a
+ * download to: exactly one such hop is followed, as a new request without the registry credential.
+ */
+export async function get(
+  ctx: ToolContext,
+  url: string,
+  max: number,
+  bearer?: string,
+  stores?: string[],
+): Promise<Buffer | null> {
   // An idle timeout, not a total one: a large artifact may take minutes on an ordinary connection.
   const stalled = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -94,10 +104,18 @@ export async function get(ctx: ToolContext, url: string, max: number, bearer?: s
   try {
     touch();
     const res = await ctx.fetch(url, {
-      redirect: "error",
+      redirect: stores ? "manual" : "error",
       ...(bearer ? { headers: { Authorization: "Bearer " + bearer } } : {}),
       signal: stalled.signal,
     });
+    if (stores && res.status >= 300 && res.status < 400) {
+      await res.body?.cancel();
+      clearTimeout(timer);
+      const next = new URL(res.headers.get("location") ?? "", url);
+      if (next.protocol !== "https:" || !stores.includes(next.origin) || next.username || next.password)
+        fail("Untrusted download origin.");
+      return await get(ctx, next.href, max);
+    }
     if (res.status === 404) return null;
     if (!res.ok || !res.body) throw Error();
     const chunks: Buffer[] = [];

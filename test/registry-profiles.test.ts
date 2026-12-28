@@ -63,7 +63,7 @@ async function fixture() {
   const download = gh + "download/@example/kit/1.0.0/abcd";
   fetch.mockImplementation(async (input, opts) => {
     const url = String(input);
-    expect(opts?.redirect).toBe("error");
+    expect(opts?.redirect).toBe(url === download ? "manual" : "error");
     if (url === "https://api.github.com/user") return jsonResponse(200, { id: 1, login: caller });
     expect(opts?.headers).toEqual({ Authorization: "Bearer ghp_read" });
     if (url === download) return new Response(new Uint8Array(bytes));
@@ -344,4 +344,44 @@ it("matches an Actions token to a workflow repository whose owner has capital le
     profile: "gh",
   });
   expect(r.data.account).toBe("Actions Example/Kit #7");
+});
+
+it("follows GitHub's one redirect to its file store without the token and refuses any other host", async () => {
+  const bytes = await tar(
+    "package/package.json",
+    JSON.stringify({ name, version, publishConfig: { access: "restricted", registry: gh } }),
+  );
+  const download = gh + "download/@example/kit/1.0.0/abcd";
+  let store = "https://pkg-npm.githubusercontent.com";
+  const { ctx, home } = await makeCtx({
+    env: { READ: "ghp_read" },
+    fetch: async (input, opts) => {
+      const url = String(input);
+      if (url === "https://api.github.com/user") return jsonResponse(200, { id: 1, login: "alice" });
+      if (url === gh + "@example%2fkit")
+        return jsonResponse(200, {
+          name,
+          versions: { [version]: { name, version, dist: { tarball: download } } },
+        });
+      if (url === download) {
+        expect(opts?.redirect).toBe("manual");
+        expect(opts?.headers).toEqual({ Authorization: "Bearer ghp_read" });
+        return new Response(null, { status: 302, headers: { location: store + "/blob?sig=signed" } });
+      }
+      expect(url).toBe(store + "/blob?sig=signed");
+      expect(opts?.redirect).toBe("error");
+      expect(opts?.headers).toBeUndefined();
+      return new Response(new Uint8Array(bytes));
+    },
+  });
+  mkdirSync(join(home, ".notarize"), { recursive: true });
+  writeFileSync(join(home, ".notarize", "registries.json"), JSON.stringify({ gh: github }), { mode: 0o600 });
+  const path = join(home, "kit.tgz");
+  writeFileSync(path, bytes);
+  const client = await connect(ctx);
+  const verify = () =>
+    call(client, "npm_registry", { path: home, name, profile: "gh", action: "verify", artifacts: [path] });
+  expect((await verify()).data.status).toBe("published");
+  store = "https://files.invalid";
+  expect((await verify()).text).toContain("Untrusted download origin");
 });

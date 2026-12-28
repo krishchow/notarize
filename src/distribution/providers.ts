@@ -9,6 +9,14 @@ import { isolated, LONG_RUN, temporary } from "./run";
 import { get } from "./verification";
 
 type Assets = Map<string, string>;
+/**
+ * npm.pkg.github.com answers a tarball request with a redirect to a signed file-store URL. The first
+ * was observed on 2026-12-28; the second is the npm store in GitHub's published package domains.
+ */
+const GITHUB_STORES = [
+  "https://pkg-npm.githubusercontent.com",
+  "https://npmregistryv2prod.blob.core.windows.net",
+];
 type Session = {
   account: string;
   token: () => Promise<string>;
@@ -76,7 +84,7 @@ export async function session(
           new URL(url).href !== url
         )
           fail("Unexpected GitHub download route.");
-        const bytes = await get(ctx, url, 128 * 1024 * 1024, token);
+        const bytes = await get(ctx, url, 128 * 1024 * 1024, token, GITHUB_STORES);
         if (!bytes) fail("GitHub tarball unavailable. Retry verification.");
         return new Map([["package.tgz", digest(bytes)]]);
       },
