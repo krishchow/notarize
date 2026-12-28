@@ -5,7 +5,7 @@ import { comparePrivate, session } from "../distribution/providers";
 import { fail, guard } from "../distribution/registry";
 import { background } from "../distribution/run";
 import { release } from "../distribution/state";
-import { install, reconcile, smoke } from "../distribution/verification";
+import { dependencyIndex, install, reconcile, smoke } from "../distribution/verification";
 import { defineTool, pathArg, withConfirmation } from "./types";
 export const artifactArgs = z
   .array(z.string())
@@ -17,7 +17,7 @@ export const packageVerifyTool = defineTool({
   title: "Verify a package installation",
   mutating: true,
   description:
-    "Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Executes untrusted code with host access.",
+    "Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Public Python checks install dependencies from pypi.org, never TestPyPI. Executes untrusted code with host access.",
   input: {
     profile: registryProfile,
     path: pathArg("Source directory for routing checks"),
@@ -50,7 +50,16 @@ export const packageVerifyTool = defineTool({
         title: "Install and execute " + p.name + " " + p.version,
         destructive: true,
         steps: hashes.map((description) => ({ description })),
-        warnings: ["Only run trusted code. A disposable home is not an OS sandbox."],
+        warnings: [
+          "Only run trusted code. A disposable home is not an OS sandbox.",
+          ...(id === "testpypi"
+            ? [
+                "Dependencies and build backends install from " +
+                  dependencyIndex +
+                  ", not TestPyPI, where anyone can register a name. A dependency that exists only on TestPyPI will not resolve.",
+              ]
+            : []),
+        ],
       }),
       () =>
         background(ctx, extra.toolName, async (job) => {
@@ -61,7 +70,7 @@ export const packageVerifyTool = defineTool({
             if (result.status !== "published")
               return { summary: "Registry verification incomplete.", data: result, isError: true };
           }
-          await smoke(ctx, items, args.imports, job.signal, id, !!target);
+          await smoke(ctx, items, args.imports, job.signal, !!target);
           job.setMeta("sha256", hashes);
           const state = release(ctx, id, p.name, p.version, target?.endpoint);
           if (!target && (args.published || !state.status))

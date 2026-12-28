@@ -10,17 +10,19 @@ export function install(id: RegistryId, p: Identity) {
   return id === "npm"
     ? "npm install " + p.name + "@" + p.version
     : "python -m pip install " +
-        (id === "testpypi" ? "--index-url " + indexUrl(id) + " " : "") +
+        // TestPyPI lets anyone register a name, so never resolve dependencies from it.
+        (id === "testpypi" ? "--index-url " + indexUrl(id) + " --no-deps " : "") +
         p.name +
         "==" +
         p.version;
 }
+/** Where smoke() resolves Python dependencies and build backends for every public destination. */
+export const dependencyIndex = indexUrl("pypi");
 export async function smoke(
   ctx: ToolContext,
   items: Snapshot[],
   imports: string[],
   signal: AbortSignal,
-  id: RegistryId,
   offline = false,
 ) {
   for (const item of items)
@@ -63,7 +65,9 @@ export async function smoke(
             "pip",
             "install",
             "--disable-pip-version-check",
-            ...(offline ? ["--no-index", "--no-deps"] : ["--index-url", indexUrl(id)]),
+            // The artifact is this local file. Only its dependencies and an sdist's build backend come
+            // from an index, and that is always pypi.org: on TestPyPI anyone can register their names.
+            ...(offline ? ["--no-index", "--no-deps"] : ["--index-url", dependencyIndex]),
             path,
           ],
           opts,

@@ -85,7 +85,7 @@ Run the selected package manager and inspect a fresh output directory. Python bu
 
 **Verify a package installation** — mutating (preview → confirm_token)
 
-Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Executes untrusted code with host access.
+Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Public Python checks install dependencies from pypi.org, never TestPyPI. Executes untrusted code with host access.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

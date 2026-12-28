@@ -41,7 +41,7 @@ describe.skipIf(!root)("Demurely 0.1.0", () => {
           expect(readFileSync(join(dist, "SHA256SUMS"), "utf8")).toContain(m.sha256 + "  " + m.filename);
         }
         expect((await reconcile(ctx, id, items)).status).toBe("published");
-        await smoke(ctx, items, [], new AbortController().signal, id);
+        await smoke(ctx, items, [], new AbortController().signal);
         const path = join(dir, "project");
         cpSync(src, path, {
           recursive: true,

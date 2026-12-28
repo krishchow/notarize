@@ -365,6 +365,29 @@ const wheelName = "sample-1.0.0-py3-none-any.whl";
 const pyWheel = () => writeZip([{ name: "sample-1.0.0.dist-info/METADATA", data: Buffer.from(pyMetadata) }]);
 const testIndex =
   '[[tool.uv.index]]\nname="testpypi"\nurl="https://test.pypi.org/simple/"\npublish-url="https://test.pypi.org/legacy/"\nexplicit=true\n';
+it("never resolves dependencies from TestPyPI when verifying a TestPyPI release", async () => {
+  const { ctx, home, runner } = await makeCtx();
+  const artifact = join(home, wheelName);
+  writeFileSync(artifact, pyWheel());
+  runner.on("python3", ["-m", "venv"], (_cmd, argv) => {
+    const python = join(argv[2], "bin/python");
+    runner.on(python, ["-m", "pip", "install"], {}).on(python, ["-I", "-c"], {});
+    return {};
+  });
+  const { preview, result } = await callConfirmed(await connect(ctx), "package_verify", {
+    path: home,
+    artifacts: [artifact],
+    destination: "testpypi",
+  });
+  expect(preview.text).toContain("install from https://pypi.org/simple/, not TestPyPI");
+  expect(result.data.status).toBe("installation_verified");
+  expect(result.data.install).toBe(
+    "python -m pip install --index-url https://test.pypi.org/simple/ --no-deps sample==1.0.0",
+  );
+  const pip = runner.calls.find((c) => c.args[1] === "pip")!.args;
+  expect(pip[pip.indexOf("--index-url") + 1]).toBe("https://pypi.org/simple/");
+  expect(runner.calls.flatMap((c) => c.args).join(" ")).not.toContain("test.pypi.org");
+});
 it("reads the config files that npx exports instead of comparing their paths to a registry", async () => {
   const fetch = vi.fn(async () => jsonResponse(404, {}));
   const env: NodeJS.ProcessEnv = { PIP_CONFIG_FILE: "/dev/null" };
