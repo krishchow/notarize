@@ -8,6 +8,7 @@ import { writeZip } from "../src/chrome/zip";
 import { SpawnRunner } from "../src/core/exec";
 import { snapshot } from "../src/distribution/artifacts";
 import { digest } from "../src/distribution/manifest";
+import { isolated } from "../src/distribution/run";
 import { release } from "../src/distribution/state";
 import { lookup } from "../src/distribution/verification";
 import { generate, type Target, validate } from "../src/distribution/workflows";
@@ -713,4 +714,17 @@ it("settles a verified Python release and unlocks an abandoned upload only once 
   const added = await publish();
   expect(added.data.status).toBe("preview");
   expect(added.text).toContain("Partial release");
+});
+
+it("passes certificate bundles to subprocesses but not proxies", () => {
+  vi.stubEnv("NODE_EXTRA_CA_CERTS", "/etc/corp-ca.pem");
+  vi.stubEnv("SSL_CERT_FILE", "/etc/corp-ca.pem");
+  vi.stubEnv("HTTPS_PROXY", "http://user:secret@proxy.invalid:8080");
+  try {
+    const { env } = isolated("/tmp/home");
+    expect(env).toMatchObject({ NODE_EXTRA_CA_CERTS: "/etc/corp-ca.pem", SSL_CERT_FILE: "/etc/corp-ca.pem" });
+    expect(JSON.stringify(env)).not.toContain("proxy.invalid");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

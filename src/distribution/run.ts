@@ -19,6 +19,23 @@ export async function temporary<T>(fn: (dir: string) => Promise<T>, keep = false
     if (!retained) await rm(dir, { recursive: true, force: true });
   }
 }
+/**
+ * Certificate bundles the server's own environment trusts, such as a TLS-inspection CA. They are file
+ * paths and select no registry. Proxy variables stay out: they can carry credentials and change routing.
+ */
+const TRUST = [
+  "NODE_EXTRA_CA_CERTS",
+  "NPM_CONFIG_CAFILE",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+  "PIP_CERT",
+  "AWS_CA_BUNDLE",
+];
+function trust(): Record<string, string> {
+  return Object.fromEntries(TRUST.flatMap((k) => (process.env[k] ? [[k, process.env[k] as string]] : [])));
+}
 /** Builds, installs and uploads: a large artifact on a slow link takes far longer than a lookup. */
 export const LONG_RUN = 30 * 60000;
 export function isolated(home: string, cwd = home, signal?: AbortSignal, timeoutMs = 240000) {
@@ -37,6 +54,7 @@ export function isolated(home: string, cwd = home, signal?: AbortSignal, timeout
       NPM_CONFIG_LOGS_MAX: "0",
       NPM_CONFIG_GLOBALCONFIG: join(home, "empty-global"),
       NPM_CONFIG_USERCONFIG: join(home, "empty-user"),
+      ...trust(),
     },
   };
 }
