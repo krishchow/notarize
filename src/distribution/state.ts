@@ -10,10 +10,16 @@ export function stageId(raw: unknown) {
     fail("Missing stage ID. Check npm_registry action=stages before retrying.");
   return raw;
 }
-export function release(ctx: ToolContext, id: RegistryId, name: string, version: string) {
+export function release(
+  ctx: ToolContext,
+  id: RegistryId,
+  name: string,
+  version: string,
+  destination?: string,
+) {
   if (id !== "npm") name = normalize(name);
   const dir = join(ctx.jobs.stateDir ?? join(ctx.platform.homeDir, ".notarize"), "releases");
-  const file = join(dir, digest(JSON.stringify([id, name, version])) + ".json");
+  const file = join(dir, digest(JSON.stringify([destination ?? id, name, version])) + ".json");
   const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   return {
     hashes: saved.hashes as string[] | undefined,

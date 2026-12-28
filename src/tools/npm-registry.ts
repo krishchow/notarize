@@ -3,10 +3,10 @@ import { common, registryAction } from "../distribution/actions";
 import { defineTool } from "./types";
 export const npmRegistryTool = defineTool({
   name: "npm_registry",
-  title: "Public npm releases",
+  title: "npm releases",
   mutating: true,
   description:
-    "auth_status checks login, availability and status query npm, stage uploads for later approval, stages lists candidates, stage_status resumes an ID, approve verifies staged bytes then requests publication, publish releases directly, verify compares published bytes. Prefer stage for first releases.",
+    "auth_status checks login, availability and status query npm, stage uploads for later approval, stages lists candidates, stage_status resumes an ID, approve verifies staged bytes then requests publication, publish releases directly, verify compares published bytes. For public npm prefer stage. A profile selects GitHub Packages or CodeArtifact with direct publishing only.",
   input: {
     ...common,
     action: z
@@ -27,7 +27,7 @@ export const npmRegistryTool = defineTool({
       .string()
       .regex(/^[a-zA-Z][\w.-]*$/)
       .default("latest")
-      .describe("Public dist-tag"),
+      .describe("Release dist-tag"),
   },
   handler: (args, ctx, extra) => registryAction(args, ctx, extra, "npm"),
 });

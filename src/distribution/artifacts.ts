@@ -5,6 +5,7 @@ import { extract } from "tar-stream";
 import { readZip } from "../chrome/zip";
 import { ToolError } from "../core/result";
 import { analyze, bounded, digest, type Package, parseProject, validateArchiveConfig } from "./manifest";
+import type { Profile } from "./profiles";
 import { fail, normalize } from "./registry";
 
 export interface Artifact extends Package {
@@ -55,7 +56,7 @@ async function unpack(bytes: Buffer, wheel: boolean, python: boolean) {
   }
   return files;
 }
-function pythonProject(path: string, files: Map<string, Buffer>, wheel: boolean) {
+function pythonProject(path: string, files: Map<string, Buffer>, wheel: boolean, target?: Profile) {
   const keys = [...files.keys()];
   const metadata = keys.filter((f) => (wheel ? /^[^/]+\.dist-info\/METADATA$/.test(f) : f === "PKG-INFO"));
   if (metadata.length !== 1) fail("Missing or ambiguous Python metadata.");
@@ -89,11 +90,12 @@ function pythonProject(path: string, files: Map<string, Buffer>, wheel: boolean)
     },
     keys,
     true,
+    target,
   );
   if (values("Name").length !== 1 || values("Version").length !== 1)
     p.issues.push("Ambiguous Python identity");
   if (files.has("pyproject.toml")) {
-    const src = parseProject(path, files.get("pyproject.toml")!.toString(), keys, true);
+    const src = parseProject(path, files.get("pyproject.toml")!.toString(), keys, true, target);
     if ((src.name && normalize(src.name) !== normalize(p.name)) || (src.version && src.version !== p.version))
       p.issues.push("Inconsistent Python metadata");
     p.build = src.build;
@@ -111,7 +113,7 @@ function pythonProject(path: string, files: Map<string, Buffer>, wheel: boolean)
     p.issues.push("Filename disagrees with metadata");
   return p;
 }
-export async function snapshot(path: string): Promise<Snapshot> {
+export async function snapshot(path: string, target?: Profile): Promise<Snapshot> {
   path = resolve(path);
   const bytes = bounded(path),
     filename = basename(path);
@@ -122,21 +124,21 @@ export async function snapshot(path: string): Promise<Snapshot> {
   try {
     const files = await unpack(bytes, wheel, python);
     const p = python
-      ? pythonProject(path, files, wheel)
-      : parseProject(path, files.get("package.json")!.toString(), [...files.keys()], false);
-    for (const [name, data] of files) validateArchiveConfig(name, data, python, p.name);
+      ? pythonProject(path, files, wheel, target)
+      : parseProject(path, files.get("package.json")!.toString(), [...files.keys()], false, target);
+    for (const [name, data] of files) validateArchiveConfig(name, data, python, p.name, target);
     return { bytes, manifest: { ...p, filename, size: bytes.length, sha256: digest(bytes) } };
   } catch (e) {
     if (e instanceof ToolError && e.message.startsWith("Package distribution:")) throw e;
     fail("Malformed or unsupported package archive.");
   }
 }
-export async function review(paths: string[]) {
+export async function review(paths: string[], target?: Profile) {
   if (!paths.length || paths.length > 16) fail("Provide 1–16 reviewed artifacts.");
   const items: Snapshot[] = [];
   let total = 0;
   for (const path of paths) {
-    const item = await snapshot(path);
+    const item = await snapshot(path, target);
     total += item.bytes.length;
     if (total > 256 * 1024 * 1024) fail("Review at most 256 MiB per release batch.");
     const m = item.manifest,

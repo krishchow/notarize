@@ -9,7 +9,7 @@
 | [`package_inspect`](#package_inspect) | read-only | Inspect package sources or artifacts |
 | [`package_build`](#package_build) | mutating | Build package artifacts |
 | [`package_verify`](#package_verify) | mutating | Verify a package installation |
-| [`npm_registry`](#npm_registry) | mutating | Public npm releases |
+| [`npm_registry`](#npm_registry) | mutating | npm releases |
 | [`pypi_registry`](#pypi_registry) | mutating | Python package releases |
 | [`package_ci`](#package_ci) | mutating | Trusted publishing workflows |
 | [`doctor`](#doctor) | read-only | Check this Mac's signing/notarization readiness |
@@ -65,6 +65,7 @@ Discover npm workspaces and Python projects recursively or read one .tgz, .whl o
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
 | `path` | string | yes | Project root or archive (absolute, or ~/...) |
 
 ## package_build
@@ -75,6 +76,7 @@ Run the selected package manager and inspect a fresh output directory. Python bu
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
 | `path` | string | yes | Single package directory (absolute, or ~/...) |
 | `manager` | `npm` \| `pnpm` \| `yarn` \| `yarn-classic` \| `uv` \| `python` | yes | Pack tool or Python build frontend |
 | `build_script` | boolean | yes | Run the npm-family build script before packing |
@@ -83,26 +85,28 @@ Run the selected package manager and inspect a fresh output directory. Python bu
 
 **Verify a package installation** — mutating (preview → confirm_token)
 
-Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry downloads first. Executes untrusted code with host access.
+Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Executes untrusted code with host access.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
 | `path` | string | yes | Source directory for routing checks (absolute, or ~/...) |
 | `artifacts` | string[] | yes | Absolute paths of reviewed artifacts for one release |
-| `destination` | `npm` \| `pypi` \| `testpypi` | yes | Dependency and verification destination |
-| `published` | boolean | yes | Require byte-identical registry downloads |
+| `destination` | `npm` \| `pypi` \| `testpypi` |  | Select a public destination or supply profile for offline dependency-free checks |
+| `published` | boolean | yes | Require matching registry SHA-256 digests |
 | `imports` | string[] | yes | Override default import names |
 
 ## npm_registry
 
-**Public npm releases** — mutating (preview → confirm_token)
+**npm releases** — mutating (preview → confirm_token)
 
-auth_status checks login, availability and status query npm, stage uploads for later approval, stages lists candidates, stage_status resumes an ID, approve verifies staged bytes then requests publication, publish releases directly, verify compares published bytes. Prefer stage for first releases.
+auth_status checks login, availability and status query npm, stage uploads for later approval, stages lists candidates, stage_status resumes an ID, approve verifies staged bytes then requests publication, publish releases directly, verify compares published bytes. For public npm prefer stage. A profile selects GitHub Packages or CodeArtifact with direct publishing only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Package source directory to check before any public query (absolute, or ~/...) |
-| `name` | string | yes | Public package name |
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Package source directory to check before any registry query (absolute, or ~/...) |
+| `name` | string | yes | Package name |
 | `version` | string |  | Exact version for status or stage recovery |
 | `artifacts` | string[] |  | Absolute paths of reviewed artifacts for one release |
 | `sha256` | string[] |  | Expected reviewed digests in artifact order. Pass these when resuming or auto-confirming. |
@@ -110,25 +114,26 @@ auth_status checks login, availability and status query npm, stage uploads for l
 | `demurely_ref` | string |  | Optional Demurely keyring://service/account reference |
 | `action` | `auth_status` \| `availability` \| `status` \| `stage` \| `stages` \| `stage_status` \| `approve` \| `publish` \| `verify` | yes | npm operation |
 | `stage_id` | string |  | Defaults to saved stage for this version |
-| `tag` | string | yes | Public dist-tag |
+| `tag` | string | yes | Release dist-tag |
 
 ## pypi_registry
 
 **Python package releases** — mutating (preview → confirm_token)
 
-auth_status checks token presence, availability and status query project records, validate runs strict Twine checks, trusted_publisher prepares GitHub settings, publish uploads missing files, verify compares downloaded bytes.
+auth_status checks token presence, availability and status query project records, validate runs strict Twine checks, trusted_publisher prepares GitHub settings, publish uploads missing files, verify compares SHA-256 digests. Use a profile for AWS CodeArtifact.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Package source directory to check before any public query (absolute, or ~/...) |
-| `name` | string | yes | Public package name |
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Package source directory to check before any registry query (absolute, or ~/...) |
+| `name` | string | yes | Package name |
 | `version` | string |  | Exact version for status or stage recovery |
 | `artifacts` | string[] |  | Absolute paths of reviewed artifacts for one release |
 | `sha256` | string[] |  | Expected reviewed digests in artifact order. Pass these when resuming or auto-confirming. |
 | `token_env` | string |  | Token environment variable name only. Defaults to NPM_TOKEN, PYPI_TOKEN or TESTPYPI_TOKEN |
 | `demurely_ref` | string |  | Optional Demurely keyring://service/account reference |
 | `action` | `auth_status` \| `availability` \| `status` \| `validate` \| `trusted_publisher` \| `publish` \| `verify` | yes | Python operation |
-| `destination` | `pypi` \| `testpypi` | yes | Explicit Python destination |
+| `destination` | `pypi` \| `testpypi` |  | For public releases choose PyPI or TestPyPI. For CodeArtifact pass profile instead. |
 | `account` | string |  | Locally verified PyPI token owner label |
 | `uploader` | `uv` \| `twine` | yes | Local publishing client |
 | `repository` | string |  | GitHub owner/repo |
@@ -139,7 +144,7 @@ auth_status checks token presence, availability and status query project records
 
 **Trusted publishing workflows** — mutating (preview → confirm_token)
 
-Inspect or validate a GitHub workflow, generate a preview, write a new file without replacing existing conventions, or separately dispatch a matching remote workflow on a tag. Configure protected environment reviewers on GitHub.
+For public registries only. Inspect or validate a GitHub workflow, generate a preview, write a new file without replacing existing conventions, or separately dispatch a matching remote workflow on a tag. Configure protected environment reviewers on GitHub.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

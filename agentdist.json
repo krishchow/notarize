@@ -2,7 +2,7 @@
   "$schema": "./node_modules/agentdist/schema/agentdist.schema.json",
   "engine": "v1",
   "name": "notarize",
-  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped. Includes Chrome extension, npm, PyPI and TestPyPI distribution.",
+  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped. Includes Chrome extensions, npm, PyPI, TestPyPI, GitHub Packages and AWS CodeArtifact.",
   "skills": "./skills",
   "mcpServers": {
     "notarize": {
@@ -32,6 +32,11 @@
         "NPM_TOKEN",
         "PYPI_TOKEN",
         "TESTPYPI_TOKEN",
+        "NOTARIZE_GITHUB_PACKAGES_READ",
+        "NOTARIZE_GITHUB_PACKAGES_WRITE",
+        "GITHUB_REPOSITORY",
+        "GITHUB_ACTIONS",
+        "AWS_PROFILE",
         "PIP_INDEX_URL",
         "PIP_EXTRA_INDEX_URL",
         "UV_INDEX",

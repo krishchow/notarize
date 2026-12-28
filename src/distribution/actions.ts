@@ -5,17 +5,20 @@ import { pathArg, type ToolContext, type ToolExtra, withConfirmation } from "../
 import { materialize, review } from "./artifacts";
 import { digest } from "./manifest";
 import { credential, npm, stages, verifyStage, who } from "./npm";
+import { authorize, profile, registryProfile } from "./profiles";
+import { comparePrivate, publishNpm, session } from "./providers";
 import { publisher, upload } from "./python";
 import { fail, guard, normalize, type RegistryId } from "./registry";
 import { background, command, isolated, temporary } from "./run";
 import { release, stageId } from "./state";
 import { lookup, reconcile } from "./verification";
 export const common = {
-  path: pathArg("Package source directory to check before any public query"),
+  profile: registryProfile,
+  path: pathArg("Package source directory to check before any registry query"),
   name: z
     .string()
     .regex(/^(?:@[a-z0-9_.-]+\/)?[a-zA-Z0-9_][\w.-]*$/)
-    .describe("Public package name"),
+    .describe("Package name"),
   version: z
     .string()
     .regex(/^\d[\w.!+-]*$/)
@@ -56,7 +59,45 @@ export async function registryAction(
   const { name, action, tag = "latest" } = args,
     isNpm = id === "npm";
   if (!isNpm && name.includes("/")) fail("Use a Python project name.");
-  guard(ctx, args.path, id, name);
+  const target = args.profile ? profile(ctx, args.profile) : undefined;
+  if (target) {
+    authorize(target, name, isNpm);
+    if (
+      !["auth_status", "availability", "status", "publish", "verify", "validate"].includes(action) ||
+      args.stage_id
+    )
+      fail("This profile does not support staging or trusted publisher setup.");
+    if (
+      args.account ||
+      args.token_env ||
+      args.demurely_ref ||
+      args.repository ||
+      args.environment ||
+      args.workflow
+    )
+      fail("Configure private credentials and repository only in the profile.");
+    if (action === "publish" && !target.config.publish) fail("Registry profile is read-only.");
+  }
+  const destination = target ? target.config.provider + " " + target.key + " " + target.endpoint : id;
+  guard(ctx, args.path, target ?? id, name);
+  if (target && ["auth_status", "availability", "status"].includes(action)) {
+    const provider = await session(ctx, target, name);
+    const auth = { account: provider.account, destination, publish_enabled: target.config.publish };
+    if (action === "auth_status")
+      return { summary: "Verified provider identity. Write grants have not been tested.", data: auth };
+    const version = action === "status" ? args.version : undefined;
+    const assets = await provider.lookup(version);
+    return {
+      summary: assets ? "Registry record found." : "No visible record. Check permissions before publishing.",
+      data: {
+        ...auth,
+        found: !!assets,
+        version,
+        files: assets ? [...assets.keys()] : [],
+        last_attempt: version ? release(ctx, id, name, version, target.endpoint).status : undefined,
+      },
+    };
+  }
   if (action === "trusted_publisher") {
     return {
       summary:
@@ -108,7 +149,7 @@ export async function registryAction(
       data: { account, stages: list.filter((s) => s.name === name) },
     };
   }
-  const items = await review(args.artifacts ?? []);
+  const items = await review(args.artifacts ?? [], target);
   const p = items[0].manifest;
   if (
     (isNpm ? p.name !== name : normalize(p.name) !== normalize(name)) ||
@@ -116,7 +157,7 @@ export async function registryAction(
     (args.version && args.version !== p.version)
   )
     fail("Requested identity differs from reviewed files.");
-  for (const item of items) guard(ctx, item.manifest.path, id, name);
+  for (const item of items) guard(ctx, item.manifest.path, target ?? id, name);
   const hashes = items.map((i) => i.manifest.sha256);
   if (args.sha256 && JSON.stringify(args.sha256) !== JSON.stringify(hashes))
     fail("Artifact digests differ from review.");
@@ -139,7 +180,7 @@ export async function registryAction(
           }),
         ),
     );
-  const state = release(ctx, id, name, p.version);
+  const state = release(ctx, id, name, p.version, target?.endpoint);
   const differs =
     action !== "verify" &&
     ["staged", "publishing", "partial"].includes(state.status ?? "") &&
@@ -151,9 +192,11 @@ export async function registryAction(
     );
   // npm holds one immutable tarball per version, so a record of other bytes is stale once neither the
   // registry nor the stage list has that version (checked below). Python releases stay locked.
-  if (differs && (!isNpm || action === "approve")) locked();
+  if (differs && (target || !isNpm || action === "approve")) locked();
+  const reader = target ? await session(ctx, target, name) : undefined;
+  const check = () => (reader ? comparePrivate(reader, items) : reconcile(ctx, id, items));
   const compare = async () => {
-    const before = await reconcile(ctx, id, items);
+    const before = await check();
     const pending = before.status === "not_found" && state.status === "publishing";
     return {
       summary: pending
@@ -164,7 +207,7 @@ export async function registryAction(
     };
   };
   if (action === "verify") return background(ctx, extra.toolName, compare);
-  const before = await reconcile(ctx, id, items);
+  const before = await check();
   if (differs && before.status !== "not_found") locked();
   if (before.status === "published" || before.status === "mismatch")
     return {
@@ -172,14 +215,27 @@ export async function registryAction(
       data: before,
       isError: before.status === "mismatch",
     };
-  const token = await credential(ctx, id, args);
-  if (!token) fail("Authentication required. Run auth_status for setup.");
-  const account = isNpm ? await who(ctx, token) : args.account;
+  // A scoped override may replace a GitHub publishConfig only for an explicitly
+  // configured mirror, after checking the exact released tarball.
+  let source: { key: string; revision: string; account: string } | undefined;
+  if (target?.mirror) {
+    const origin = profile(ctx, target.mirror);
+    if (origin.config.provider !== "github") fail("Mirror source must be GitHub Packages.");
+    authorize(origin, name, true);
+    const upstream = await session(ctx, origin, name);
+    if ((await comparePrivate(upstream, items)).status !== "published")
+      fail("GitHub source bytes are missing or differ. Verify the original release before mirroring.");
+    source = { key: origin.key, revision: origin.revision, account: upstream.account };
+  }
+  const writer = target ? await session(ctx, target, name, true) : undefined;
+  const token = writer ? undefined : await credential(ctx, id, args);
+  if (!writer && !token) fail("Authentication required. Run auth_status for setup.");
+  const account = writer?.account ?? (isNpm ? await who(ctx, token!) : args.account);
   if (!account) fail("Supply the PyPI account label that owns this token. Confirm ownership locally.");
   const sid = action === "approve" ? stageId(args.stage_id ?? state.stage) : undefined;
-  if (sid) await verifyStage(ctx, token, sid, name, p.version, tag, p.sha256);
-  if (isNpm && !sid) {
-    const list = await temporary(async (dir) => stages(await npm(ctx, dir, token, ["stage", "list", name])));
+  if (sid) await verifyStage(ctx, token!, sid, name, p.version, tag, p.sha256);
+  if (!target && isNpm && !sid) {
+    const list = await temporary(async (dir) => stages(await npm(ctx, dir, token!, ["stage", "list", name])));
     if (list.some((s) => s.name === name && s.version === p.version)) {
       if (differs) locked();
       fail("A stage exists for this version. Check stages and approve the matching ID instead.");
@@ -190,15 +246,30 @@ export async function registryAction(
     ...args,
     id,
     account,
-    access: "public",
+    access: target ? "provider policy" : "public",
+    destination,
+    revision: target?.revision,
+    reader: reader?.account,
+    source,
     tag,
     hashes,
     sid,
     missing: before.missing,
     prior: state.status,
-    credentialHash: digest(token),
+    credentialHash: token ? digest(token) : undefined,
   };
-  const title = [action, id, name, p.version, "public", isNpm ? tag : "", sid ?? "", "as", account]
+  const title = [
+    action,
+    destination,
+    source ? "from GitHub Packages " + source.key : "",
+    name,
+    p.version,
+    target ? "provider-managed visibility" : "public",
+    isNpm ? tag : "",
+    sid ?? "",
+    "as",
+    account,
+  ]
     .filter(Boolean)
     .join(" ");
   return withConfirmation(
@@ -211,10 +282,13 @@ export async function registryAction(
       steps: pending.map((i) => ({ description: i.manifest.filename + " SHA-256 " + i.manifest.sha256 })),
       warnings: [
         ...(action === "stage" ? ["For a new name npm creates a public placeholder before approval."] : []),
-        ...(action === "publish" && isNpm
+        ...(target
+          ? ["Direct upload. Verify repository access and package visibility before approving."]
+          : []),
+        ...(!target && action === "publish" && isNpm
           ? ["Prefer stage for interactive first releases. Direct publishing is irreversible."]
           : []),
-        ...(!isNpm ? ["Account label is user supplied. Verify the token owner locally."] : []),
+        ...(!target && !isNpm ? ["Account label is user supplied. Verify the token owner locally."] : []),
         ...(before.status === "partial" ? ["Partial release. Only missing artifacts will upload."] : []),
         ...(state.status === "publishing"
           ? ["An earlier attempt may still be propagating. Check status before retrying."]
@@ -229,18 +303,26 @@ export async function registryAction(
     () =>
       background(ctx, extra.toolName, (job) =>
         temporary(async (dir) => {
-          job.setMeta("destination", id);
+          job.setMeta("destination", destination);
           job.setMeta("sha256", hashes);
-          const latest = release(ctx, id, name, p.version);
+          const latest = release(ctx, id, name, p.version, target?.endpoint);
           if (latest.status !== state.status || latest.stage !== state.stage)
             fail("Release state changed. Verify again before publishing.");
           const paths = materialize(dir, pending);
           if (!isNpm)
             await command(ctx, "twine", ["check", "--strict", ...paths], isolated(dir, dir, job.signal));
           if (job.signal.aborted) fail("Publication cancelled.");
+          if (
+            (target && profile(ctx, target.key).revision !== target.revision) ||
+            (source && profile(ctx, source.key).revision !== source.revision)
+          )
+            fail("Registry profile changed. Preview again.");
+          const secret = writer ? await writer.token() : token!;
           state.save("publishing", hashes, sid);
           let success = true;
-          if (isNpm) {
+          if (isNpm && target)
+            success = await publishNpm(ctx, target, name, dir, paths[0], tag, secret, job.signal);
+          else if (isNpm) {
             const argv = sid
               ? ["stage", "approve", sid]
               : [
@@ -252,7 +334,7 @@ export async function registryAction(
                 ];
             let result: any;
             try {
-              result = await npm(ctx, dir, token, argv, job.signal);
+              result = await npm(ctx, dir, secret, argv, job.signal);
             } catch (e) {
               // npm refused or was interrupted (EOTP without a TTY is routine). A failed approval leaves
               // the stage as it was; anything else is recorded as failed so that a rebuilt tarball is
@@ -272,17 +354,29 @@ export async function registryAction(
                 ],
               };
             }
-          } else success = await upload(ctx, id, args.uploader ?? "uv", dir, paths, token, job.signal);
-          const after = await reconcile(ctx, id, items);
-          const status = after.status === "not_found" && success ? "propagating" : after.status;
+          } else
+            success = await upload(
+              ctx,
+              id,
+              args.uploader ?? "uv",
+              dir,
+              paths,
+              secret,
+              job.signal,
+              target?.endpoint,
+            );
+          const after = await check();
+          const status = after.status === "not_found" ? (success ? "propagating" : "failed") : after.status;
           state.save(status === "propagating" ? "publishing" : status, hashes, sid);
           return {
             summary: "Registry comparison " + status,
-            data: { ...after, status },
+            data: { ...after, status, destination },
             isError: status !== "published" && status !== "propagating",
             next_steps: [
               status === "published"
-                ? "Run package_verify with published=true."
+                ? target
+                  ? "Run package_verify with this profile and published=true."
+                  : "Run package_verify with published=true."
                 : "Retry verify before resubmitting. Check credentials and approve only missing artifacts.",
             ],
           };

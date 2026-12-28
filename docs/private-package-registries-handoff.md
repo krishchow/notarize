@@ -1,6 +1,6 @@
 # Private package registries
 
-Research handoff, 2026-12-26. Keep this backlog in the repository. The current tools accept three fixed destinations. Do not expose URL arguments.
+Research handoff, 2026-12-26. Keep this backlog in the repository. GitHub Packages and CodeArtifact profiles are implemented. See the [current guide](../skills/package-distribution/references/private-registries.md). The remaining design notes below include future capabilities and illustrative schemas. Do not expose URL arguments.
 
 ## Profile and policy
 

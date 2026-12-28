@@ -4,6 +4,7 @@ import { z } from "zod";
 import { expandHome } from "../core/config";
 import { review } from "../distribution/artifacts";
 import { discover, MALFORMED } from "../distribution/manifest";
+import { authorize, profile, registryProfile } from "../distribution/profiles";
 import { fail, guard, normalize } from "../distribution/registry";
 import { background, command, isolated, temporary } from "../distribution/run";
 import { release } from "../distribution/state";
@@ -16,6 +17,7 @@ export const packageBuildTool = defineTool({
   description:
     "Run the selected package manager and inspect a fresh output directory. Python builds require twine check --strict. May execute project code.",
   input: {
+    profile: registryProfile,
     path: pathArg("Single package directory"),
     manager: z
       .enum(["npm", "pnpm", "yarn", "yarn-classic", "uv", "python"])
@@ -26,18 +28,20 @@ export const packageBuildTool = defineTool({
     const path = realpathSync(expandHome(args.path, ctx.platform.homeDir)),
       manager = args.manager;
     const python = ["python", "uv"].includes(manager);
-    const project = discover(ctx, path).find(
+    const target = args.profile ? profile(ctx, args.profile) : undefined;
+    const project = discover(ctx, path, target).find(
       (p) => p.path === path && p.ecosystem === (python ? "python" : "npm"),
     );
     if (!project) fail("No matching project in that directory.");
     if (project.issues.some((i) => i.startsWith(MALFORMED)))
       fail("Malformed package metadata. Review package.json or pyproject.toml.");
     // A build has no destination yet, so either public Python index is acceptable routing.
-    guard(ctx, path, python ? "python" : "npm", project.name);
+    if (target) authorize(target, project.name, !python);
+    guard(ctx, path, target ?? (python ? "python" : "npm"), project.name);
     return withConfirmation(
       ctx,
       extra,
-      args,
+      { ...args, revision: target?.revision },
       () => ({
         title: "Build with " + manager,
         destructive: true,
@@ -57,12 +61,19 @@ export const packageBuildTool = defineTool({
             mkdirSync(out);
             await temporary(async (home) => {
               const options = isolated(home, path, job.signal);
+              if (target)
+                Object.assign(options.env, {
+                  UV_OFFLINE: "1",
+                  PIP_NO_INDEX: "1",
+                  NPM_CONFIG_OFFLINE: "true",
+                  YARN_ENABLE_NETWORK: "0",
+                });
               const cmd = manager === "yarn-classic" ? "yarn" : manager === "python" ? "python3" : manager;
               if (!python && args.build_script) await command(ctx, cmd, ["run", "build"], options);
               const argv = python
                 ? manager === "uv"
-                  ? ["build", "--out-dir", out]
-                  : ["-m", "build", "--outdir", out]
+                  ? ["build", ...(target ? ["--no-build-isolation"] : []), "--out-dir", out]
+                  : ["-m", "build", ...(target ? ["--no-isolation"] : []), "--outdir", out]
                 : [
                     "pack",
                     ...(cmd === "yarn"
@@ -74,7 +85,7 @@ export const packageBuildTool = defineTool({
             const paths = readdirSync(out)
               .filter((f) => /\.(tgz|whl|tar\.gz)$/.test(f))
               .map((f) => join(out, f));
-            const manifests = (await review(paths)).map((i) => i.manifest);
+            const manifests = (await review(paths, target)).map((i) => i.manifest);
             if (
               manifests.some(
                 (m) =>
@@ -92,10 +103,11 @@ export const packageBuildTool = defineTool({
             const hashes = manifests.map((m) => m.sha256);
             job.setMeta("sha256", hashes);
             const first = manifests[0];
-            for (const id of python ? (["pypi", "testpypi"] as const) : (["npm"] as const)) {
-              const state = release(ctx, id, first.name, first.version);
-              if (!state.status) state.save("built", hashes);
-            }
+            if (!target)
+              for (const id of python ? (["pypi", "testpypi"] as const) : (["npm"] as const)) {
+                const state = release(ctx, id, first.name, first.version);
+                if (!state.status) state.save("built", hashes);
+              }
             return {
               summary: "Built and checked " + paths.length + " artifacts.",
               data: { manifests },

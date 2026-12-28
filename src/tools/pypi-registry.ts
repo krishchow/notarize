@@ -1,18 +1,22 @@
 import { z } from "zod";
 import { common, registryAction } from "../distribution/actions";
+import { fail } from "../distribution/registry";
 import { defineTool } from "./types";
 export const pypiRegistryTool = defineTool({
   name: "pypi_registry",
   title: "Python package releases",
   mutating: true,
   description:
-    "auth_status checks token presence, availability and status query project records, validate runs strict Twine checks, trusted_publisher prepares GitHub settings, publish uploads missing files, verify compares downloaded bytes.",
+    "auth_status checks token presence, availability and status query project records, validate runs strict Twine checks, trusted_publisher prepares GitHub settings, publish uploads missing files, verify compares SHA-256 digests. Use a profile for AWS CodeArtifact.",
   input: {
     ...common,
     action: z
       .enum(["auth_status", "availability", "status", "validate", "trusted_publisher", "publish", "verify"])
       .describe("Python operation"),
-    destination: z.enum(["pypi", "testpypi"]).describe("Explicit Python destination"),
+    destination: z
+      .enum(["pypi", "testpypi"])
+      .optional()
+      .describe("For public releases choose PyPI or TestPyPI. For CodeArtifact pass profile instead."),
     account: z
       .string()
       .regex(/^[\w.-]+$/)
@@ -35,5 +39,9 @@ export const pypiRegistryTool = defineTool({
       .optional()
       .describe("GitHub environment, defaults to destination"),
   },
-  handler: (args, ctx, extra) => registryAction(args, ctx, extra, args.destination),
+  handler: (args, ctx, extra) => {
+    if (!!args.profile === !!args.destination)
+      fail("Select exactly one Python destination or registry profile.");
+    return registryAction(args, ctx, extra, args.destination ?? "pypi");
+  },
 });

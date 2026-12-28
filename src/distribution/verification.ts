@@ -21,6 +21,7 @@ export async function smoke(
   imports: string[],
   signal: AbortSignal,
   id: RegistryId,
+  offline = false,
 ) {
   for (const item of items)
     await temporary(async (home) => {
@@ -31,7 +32,13 @@ export async function smoke(
         await command(
           ctx,
           "npm",
-          ["install", "--no-audit", "--no-fund", "--registry=" + registries.npm.metadata, path],
+          [
+            "install",
+            "--no-audit",
+            "--no-fund",
+            ...(offline ? ["--offline", "--ignore-scripts"] : ["--registry=" + registries.npm.metadata]),
+            path,
+          ],
           opts,
         );
         if (p.library || imports.length)
@@ -51,7 +58,14 @@ export async function smoke(
         await command(
           ctx,
           python,
-          ["-m", "pip", "install", "--disable-pip-version-check", "--index-url", indexUrl(id), path],
+          [
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            ...(offline ? ["--no-index", "--no-deps"] : ["--index-url", indexUrl(id)]),
+            path,
+          ],
           opts,
         );
         for (const mod of imports.length ? imports : [normalize(p.name).replaceAll("-", "_")])
@@ -65,7 +79,7 @@ export async function smoke(
       }
     });
 }
-async function get(ctx: ToolContext, url: string, max: number) {
+export async function get(ctx: ToolContext, url: string, max: number, bearer?: string) {
   // An idle timeout, not a total one: a large artifact may take minutes on an ordinary connection.
   const stalled = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -75,7 +89,11 @@ async function get(ctx: ToolContext, url: string, max: number) {
   };
   try {
     touch();
-    const res = await ctx.fetch(url, { redirect: "error", signal: stalled.signal });
+    const res = await ctx.fetch(url, {
+      redirect: "error",
+      ...(bearer ? { headers: { Authorization: "Bearer " + bearer } } : {}),
+      signal: stalled.signal,
+    });
     if (res.status === 404) return null;
     if (!res.ok || !res.body) throw Error();
     const chunks: Buffer[] = [];

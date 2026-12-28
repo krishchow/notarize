@@ -30,13 +30,20 @@ export async function upload(
   paths: string[],
   token: string,
   signal: AbortSignal,
+  endpoint?: string,
 ) {
   const opts = isolated(dir, dir, signal);
   const uv = tool === "uv";
   const argv = uv
-    ? ["publish", "--trusted-publishing", "never", "--publish-url", registries[id].upload]
-    : ["upload", "--non-interactive", "--repository-url", registries[id].upload];
-  const auth = uv ? { UV_PUBLISH_TOKEN: token } : { TWINE_USERNAME: "__token__", TWINE_PASSWORD: token };
+    ? ["publish", "--trusted-publishing", "never", "--publish-url", endpoint ?? registries[id].upload]
+    : ["upload", "--non-interactive", "--repository-url", endpoint ?? registries[id].upload];
+  const auth = endpoint
+    ? uv
+      ? { UV_PUBLISH_USERNAME: "aws", UV_PUBLISH_PASSWORD: token }
+      : { TWINE_USERNAME: "aws", TWINE_PASSWORD: token }
+    : uv
+      ? { UV_PUBLISH_TOKEN: token }
+      : { TWINE_USERNAME: "__token__", TWINE_PASSWORD: token };
   const result = await ctx.runner.run(tool, [...argv, ...paths], {
     ...opts,
     env: { ...opts.env, ...auth },

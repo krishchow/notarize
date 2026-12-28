@@ -9,7 +9,7 @@ import { isolated, temporary } from "../distribution/run";
 import { generate, validate } from "../distribution/workflows";
 import { defineTool, pathArg, withConfirmation } from "./types";
 
-const target = z.object({
+const target = z.strictObject({
   directory: z
     .string()
     .regex(/^(?:\.|[\w-]+(?:\/[\w.-]+)*)$/)
@@ -29,7 +29,7 @@ export const packageCiTool = defineTool({
   title: "Trusted publishing workflows",
   mutating: true,
   description:
-    "Inspect or validate a GitHub workflow, generate a preview, write a new file without replacing existing conventions, or separately dispatch a matching remote workflow on a tag. Configure protected environment reviewers on GitHub.",
+    "For public registries only. Inspect or validate a GitHub workflow, generate a preview, write a new file without replacing existing conventions, or separately dispatch a matching remote workflow on a tag. Configure protected environment reviewers on GitHub.",
   input: {
     action: z.enum(["inspect", "validate", "generate", "write", "dispatch"]).describe("Workflow operation"),
     path: pathArg("Repository directory"),

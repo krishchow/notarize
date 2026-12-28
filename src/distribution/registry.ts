@@ -4,6 +4,7 @@ import { parse as toml } from "smol-toml";
 import { expandHome } from "../core/config";
 import { ToolError } from "../core/result";
 import type { ToolContext } from "../tools/types";
+import type { Profile } from "./profiles";
 
 export const registries = {
   npm: {
@@ -33,7 +34,10 @@ export const registries = {
 };
 export type RegistryId = keyof typeof registries;
 /** A destination, or "python" before one is chosen: either public Python index is acceptable routing. */
-export type RouteId = RegistryId | "python";
+export type RouteId = RegistryId | "python" | Profile;
+function npmRoute(id: RouteId) {
+  return typeof id === "object" ? id.format === "npm" : id === "npm";
+}
 export type Identity = { name: string; version: string; ecosystem: "npm" | "python" };
 export function fail(message: string): never {
   throw new ToolError("Package distribution: " + message);
@@ -44,24 +48,31 @@ export function normalize(name: string) {
 export function indexUrl(id: RegistryId) {
   return new URL("/simple/", registries[id].metadata).href;
 }
-export function publicUrl(value: string, id: RouteId): boolean {
-  if (id === "python") return publicUrl(value, "pypi") || publicUrl(value, "testpypi");
-  return [registries[id].upload, id === "npm" ? registries.npm.metadata : indexUrl(id)].some(
+export function matchesRoute(value: string, id: RouteId): boolean {
+  if (typeof id === "object")
+    return [
+      id.endpoint,
+      id.alias,
+      id.mirror ? "https://npm.pkg.github.com/" : undefined,
+      id.format === "pypi" ? id.endpoint + "simple/" : undefined,
+    ].some((url) => url && url.replace(/\/$/, "") === value.trim().replace(/\/$/, ""));
+  if (id === "python") return matchesRoute(value, "pypi") || matchesRoute(value, "testpypi");
+  return [registries[id].upload, npmRoute(id) ? registries.npm.metadata : indexUrl(id)].some(
     (u) => u.replace(/\/$/, "") === value.trim().replace(/\/$/, ""),
   );
 }
 export function conflict(): never {
   fail(
-    "Registry conflict. Review scoped routes, index settings and environment overrides locally before any public lookup.",
+    "Registry conflict. Review scoped routes, index settings and environment overrides locally before any registry lookup.",
   );
 }
 export function checkConfig(text: string, id: RouteId, name: string) {
-  if (id === "npm" && /^\s*(?:--)?registry\s+["']?https?:/im.test(text)) conflict();
+  if (npmRoute(id) && /^\s*(?:--)?registry\s+["']?https?:/im.test(text)) conflict();
   for (const line of text.split(/\r?\n/)) {
     const m = line.match(/^\s*["']?((?:@[^: ]+:)?[\w.-]+)["']?\s*[:=]\s*(.*?)\s*$/);
     if (!m) continue;
-    const key = id === "npm" ? m[1].toLowerCase() : m[1].toLowerCase().replaceAll("_", "-");
-    if (id === "npm") {
+    const key = npmRoute(id) ? m[1].toLowerCase() : m[1].toLowerCase().replaceAll("_", "-");
+    if (npmRoute(id)) {
       if (key.endsWith(":registry") && name && !name.toLowerCase().startsWith(key.slice(0, -9) + "/"))
         continue;
       if (!/^(?:@.+:)?registry$|^npm(publish)?registryserver$/.test(key)) continue;
@@ -71,9 +82,9 @@ export function checkConfig(text: string, id: RouteId, name: string) {
       )
     )
       continue;
-    if (!publicUrl(m[2].replace(/^["']|["']$/g, ""), id)) conflict();
+    if (!matchesRoute(m[2].replace(/^["']|["']$/g, ""), id)) conflict();
   }
-  if (id !== "npm" && /^\s*\[\[?\s*tool\.(?:uv\.index|poetry\.source|pdm\.source)/m.test(text)) conflict();
+  if (!npmRoute(id) && /^\s*\[\[?\s*tool\.(?:uv\.index|poetry\.source|pdm\.source)/m.test(text)) conflict();
 }
 /**
  * pyproject.toml or uv.toml. Declared uv indexes are read entry by entry: every URL must be a public
@@ -94,15 +105,19 @@ export function checkToml(text: string, id: RouteId, name: string, uvFile = fals
     if (!Array.isArray(uv.index)) conflict();
     for (const entry of uv.index) {
       const urls = [entry?.url, entry?.["publish-url"]].filter((u) => u !== undefined);
-      const route = entry?.explicit === true ? "python" : id;
-      if (typeof entry?.url !== "string" || urls.some((u) => typeof u !== "string" || !publicUrl(u, route)))
+      const route = entry?.explicit === true && typeof id === "string" ? "python" : id;
+      if (
+        typeof entry?.url !== "string" ||
+        urls.some((u) => typeof u !== "string" || !matchesRoute(u, route))
+      )
         conflict();
     }
   }
   for (const k of ["index-url", "extra-index-url", "default-index", "publish-url", "find-links"]) {
-    if (uv?.[k] !== undefined && (typeof uv[k] !== "string" || !publicUrl(uv[k], id))) conflict();
+    if (uv?.[k] !== undefined && (typeof uv[k] !== "string" || !matchesRoute(uv[k], id))) conflict();
   }
   if (
+    typeof id === "string" &&
     doc.project?.name &&
     normalize(doc.project.name) === normalize(name) &&
     doc.project.classifiers?.some((v: string) => v.startsWith("Private ::"))
@@ -124,7 +139,14 @@ function checkPypirc(text: string, id: RouteId, name: string) {
     const head = line.match(/^\s*\[([^\]]+)\]/);
     if (head) section = head[1].trim().toLowerCase();
     const m = line.match(/^\s*repository\s*[:=]\s*(.*?)\s*$/i);
-    if (m && !publicUrl(m[1], section === "pypi" || section === "testpypi" ? section : "python")) conflict();
+    if (
+      m &&
+      !matchesRoute(
+        m[1],
+        typeof id === "object" ? id : section === "pypi" || section === "testpypi" ? section : "python",
+      )
+    )
+      conflict();
   }
   checkConfig(text, id, name);
 }
@@ -139,10 +161,9 @@ export function guard(ctx: ToolContext, path: string, id: RouteId, name: string)
   for (const [key, value] of Object.entries(env)) {
     if (!value) continue;
     // These name a configuration file, not a registry: check what the file routes to.
-    const kind =
-      id === "npm"
-        ? /^npm_config_(userconfig|globalconfig)$/i.test(key) && "npmrc"
-        : (key.match(/^(pip|uv|twine)_config_file$/i)?.[1].toLowerCase() ?? false);
+    const kind = npmRoute(id)
+      ? /^npm_config_(userconfig|globalconfig)$/i.test(key) && "npmrc"
+      : (key.match(/^(pip|uv|twine)_config_file$/i)?.[1].toLowerCase() ?? false);
     if (kind) {
       const file = expandHome(value, home);
       if (!existsSync(file)) continue;
@@ -154,11 +175,11 @@ export function guard(ctx: ToolContext, path: string, id: RouteId, name: string)
       }
       checkFile(kind === "uv" ? "uv.toml" : kind === "twine" ? ".pypirc" : kind, text, id, name);
     } else if (
-      id === "npm"
+      npmRoute(id)
         ? /^(npm_config_.*registry|yarn_npm_.*registry_server)$/i.test(key)
         : /^(pip_(.*index.*|find_links)|uv_(.*index.*|publish_url)|twine_repository.*)$/i.test(key)
     ) {
-      if (!publicUrl(value, id)) conflict();
+      if (!matchesRoute(value, id)) conflict();
     }
   }
   const dirs = new Set([
@@ -183,14 +204,14 @@ export function guard(ctx: ToolContext, path: string, id: RouteId, name: string)
     dir = dirname(dir);
   }
   for (const d of dirs) {
-    for (const f of id === "npm"
+    for (const f of npmRoute(id)
       ? [".npmrc", "npmrc", ".yarnrc", ".yarnrc.yml", "pnpm-workspace.yaml"]
       : ["pyproject.toml", "uv.toml", "pip.conf", "pip.ini", "setup.cfg", ".pypirc"]) {
       const file = join(d, f);
       if (!existsSync(file)) continue;
       checkFile(f, readFileSync(file, "utf8"), id, name);
     }
-    if (id === "npm" && existsSync(join(d, "package.json"))) {
+    if (npmRoute(id) && existsSync(join(d, "package.json"))) {
       let pkg: { name?: string; private?: boolean; publishConfig?: { registry?: string; access?: string } };
       try {
         pkg = JSON.parse(readFileSync(join(d, "package.json"), "utf8"));
@@ -198,9 +219,14 @@ export function guard(ctx: ToolContext, path: string, id: RouteId, name: string)
         conflict();
       }
       const config = pkg.publishConfig;
-      if (pkg.name === name && (pkg.private || config?.access === "restricted")) conflict();
+      if (
+        pkg.name === name &&
+        (pkg.private ||
+          (typeof id === "object" ? config?.access === "public" : config?.access === "restricted"))
+      )
+        conflict();
       if (Object.keys(config ?? {}).some((k) => k.endsWith(":registry"))) conflict();
-      if (config?.registry && !publicUrl(config.registry, id)) conflict();
+      if (config?.registry && !matchesRoute(config.registry, id)) conflict();
     }
   }
 }
