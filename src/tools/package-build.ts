@@ -2,11 +2,12 @@ import { mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { expandHome } from "../core/config";
-import { review } from "../distribution/artifacts";
+import { ToolError } from "../core/result";
+import { type Artifact, review } from "../distribution/artifacts";
 import { discover, MALFORMED } from "../distribution/manifest";
 import { authorize, profile, registryProfile } from "../distribution/profiles";
 import { fail, guard, normalize } from "../distribution/registry";
-import { background, command, isolated, temporary } from "../distribution/run";
+import { background, command, isolated, LONG_RUN, temporary } from "../distribution/run";
 import { release } from "../distribution/state";
 import { defineTool, pathArg, withConfirmation } from "./types";
 
@@ -60,7 +61,7 @@ export const packageBuildTool = defineTool({
             const out = join(dir, "out");
             mkdirSync(out);
             await temporary(async (home) => {
-              const options = isolated(home, path, job.signal);
+              const options = isolated(home, path, job.signal, LONG_RUN);
               if (target)
                 Object.assign(options.env, {
                   UV_OFFLINE: "1",
@@ -85,7 +86,19 @@ export const packageBuildTool = defineTool({
             const paths = readdirSync(out)
               .filter((f) => /\.(tgz|whl|tar\.gz)$/.test(f))
               .map((f) => join(out, f));
-            const manifests = (await review(paths, target)).map((i) => i.manifest);
+            let manifests: Artifact[];
+            try {
+              manifests = (await review(paths, target)).map((i) => i.manifest);
+            } catch (e) {
+              // Returning keeps the output directory, so the blocked archive can still be inspected.
+              if (!(e instanceof ToolError) || !e.message.includes("Resolve artifact blockers")) throw e;
+              return {
+                summary: e.message + " The archives were kept and nothing was recorded.",
+                data: { artifacts: paths },
+                isError: true,
+                next_steps: ["Fix the named issue and rebuild, or read an archive with package_inspect."],
+              };
+            }
             if (
               manifests.some(
                 (m) =>

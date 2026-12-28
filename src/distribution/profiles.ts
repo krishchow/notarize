@@ -88,7 +88,7 @@ export function profile(ctx: ToolContext, key: string) {
     if (
       config.provider === "github" &&
       config.repository &&
-      !config.repository.startsWith(config.owner + "/")
+      !config.repository.toLowerCase().startsWith(config.owner + "/")
     )
       throw Error();
     return {

@@ -4,7 +4,7 @@ import { ok } from "../core/exec";
 import type { ToolContext } from "../tools/types";
 import { digest } from "./manifest";
 import { fail, type RegistryId, registries } from "./registry";
-import { isolated, temporary } from "./run";
+import { isolated, LONG_RUN, temporary } from "./run";
 import { stageId } from "./state";
 export type Credentials = { token_env?: string; demurely_ref?: string };
 export async function credential(ctx: ToolContext, id: RegistryId, args: Credentials) {
@@ -42,7 +42,7 @@ export async function npm(
   argv: string[],
   signal?: AbortSignal,
 ) {
-  const opts = isolated(dir, dir, signal);
+  const opts = isolated(dir, dir, signal, argv.includes("publish") ? LONG_RUN : undefined);
   writeFileSync(opts.env.NPM_CONFIG_USERCONFIG, "//registry.npmjs.org/:_authToken=" + "$" + "{NPM_TOKEN}\n", {
     mode: 0o600,
   });

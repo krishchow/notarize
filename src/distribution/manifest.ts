@@ -120,7 +120,8 @@ export function analyze(path: string, doc: any, files: string[], python = false,
     files,
     issues,
     workspaces: p.workspaces?.packages ?? p.workspaces,
-    library: python || !!(p.main || p.exports || files.includes("index.js") || !entries.length),
+    // Only something Node can resolve: a types-only or asset-only package has nothing to import.
+    library: python || !!(p.main || p.exports || files.includes("index.js")),
   };
 }
 export function parseProject(path: string, text: string, files: string[], python: boolean, target?: Profile) {

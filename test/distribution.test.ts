@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { pack } from "tar-stream";
@@ -103,7 +103,9 @@ it.each([
   [".yarnrc.yml", "npmRegistryServer: https://private.invalid", "npm"],
   ["pyproject.toml", "[[tool.uv.index]]\nurl='https://private.invalid'", "pypi"],
   ["pyproject.toml", "[[tool.uv.index]]\nurl='https://private.invalid'\nexplicit=true", "pypi"],
-  ["pyproject.toml", "[[tool.uv.index]]\nurl='https://test.pypi.org/simple/'", "pypi"],
+  ["uv.toml", "publish-url = 'https://upload.pypi.org/legacy/'", "testpypi"],
+  [".yarnrc.yml", "npmPublishRegistry: https://private.invalid", "npm"],
+  [".yarnrc.yml", "npmScopes:\n  org:\n    npmPublishRegistry: https://private.invalid", "npm"],
   [".pypirc", "[pypi]\nrepository = https://test.pypi.org/legacy/", "pypi"],
   [".pypirc", "[internal]\nrepository: https://private.invalid/legacy/", "testpypi"],
   ["pip.conf", "[global]\nextra-index-url=https://private.invalid", "pypi"],
@@ -578,4 +580,137 @@ it("accepts the public npm registry flag wherever it sits in a run block", () =>
   }
   step.run = "npm stage publish --registry=https://registry.npmjs.org.private.invalid/\n";
   expect(validate(toYaml(doc), [targets[0]]).issues).toContain("Unsupported npm registry");
+});
+
+it("accepts pypi.org as the install index for a TestPyPI release and blocks Yarn's publish registry variable", async () => {
+  const fetch = vi.fn(async () => jsonResponse(404, {}));
+  const env: NodeJS.ProcessEnv = { PIP_INDEX_URL: "https://pypi.org/simple/" };
+  const { ctx, home } = await makeCtx({ fetch, env });
+  mkdirSync(join(home, ".config/pip"), { recursive: true });
+  writeFileSync(join(home, ".config/pip/pip.conf"), "[global]\nindex-url = https://pypi.org/simple\n");
+  writeFileSync(join(home, "pyproject.toml"), "[[tool.uv.index]]\nurl='https://test.pypi.org/simple/'\n");
+  const client = await connect(ctx);
+  for (const destination of ["testpypi", "pypi"]) {
+    const r = await call(client, "pypi_registry", {
+      action: "availability",
+      path: home,
+      name: "sample",
+      destination,
+    });
+    expect(r.text).not.toContain("Registry conflict");
+  }
+  expect(fetch).toHaveBeenCalledTimes(2);
+  env.YARN_NPM_PUBLISH_REGISTRY = "https://private.invalid";
+  const npm = await call(client, "npm_registry", { action: "availability", path: home, name: "sample" });
+  expect(npm.text).toContain("Registry conflict");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+it("leaves the dist-tag to npm unless one is chosen and refuses an untagged prerelease", async () => {
+  const { client, args, runner, path } = await fixture();
+  runner.on("npm", ["publish"], {});
+  const publish = () => runner.calls.filter((c) => c.args[0] === "publish").at(-1)!.args;
+  await callConfirmed(client, "npm_registry", { ...args, action: "publish" });
+  expect(publish().join(" ")).not.toContain("--tag");
+  await callConfirmed(client, "npm_registry", { ...args, action: "publish", tag: "next" });
+  expect(publish()).toContain("--tag=next");
+  const beta = { ...npmDoc, version: "1.0.0-beta.1" };
+  writeFileSync(path, await tar({ "package/package.json": JSON.stringify(beta), "package/index.js": "" }));
+  const untagged = await call(client, "npm_registry", { ...args, action: "publish" });
+  expect(untagged.text).toContain("prerelease needs an explicit tag");
+  expect((await call(client, "npm_registry", { ...args, action: "publish", tag: "beta" })).data.status).toBe(
+    "preview",
+  );
+});
+it("generates an explicit tarball path and flags a bare one or a stored token beside the workflow token", () => {
+  const yaml = generate([targets[0]]);
+  expect(yaml).toContain("set -- ./release/*.tgz");
+  const doc = parseYaml(yaml);
+  const steps = doc.jobs.publish_0.steps;
+  const step = steps.at(-1);
+  const generated = step.run;
+  const check = () => validate(toYaml(doc), [targets[0]]).issues;
+  for (const run of [
+    generated.replace("./release/", "release/"),
+    "npm stage publish release/sample-1.0.0.tgz --registry=https://registry.npmjs.org/",
+  ]) {
+    step.run = run;
+    expect(check()).toContain("npm publish needs an explicit ./ path");
+  }
+  step.run = generated;
+  steps[0].env = { GH_TOKEN: "$" + "{{ github.token }}" };
+  expect(check()).toEqual([]);
+  step.env = { NODE_AUTH_TOKEN: "$" + "{{ secrets.NPM_TOKEN }}" };
+  expect(check()).toContain("Check for static publishing credentials");
+});
+it("puts the digest and blockers before the file list and skips the import for a types-only package", async () => {
+  const { path } = await fixture();
+  writeFileSync(
+    path,
+    await tar({
+      "package/package.json": JSON.stringify({ name: "sample", version: "1.0.0", types: "index.d.ts" }),
+      "package/index.d.ts": "",
+    }),
+  );
+  const { manifest } = await snapshot(path);
+  expect(manifest.library).toBe(false);
+  expect(Object.keys(manifest).slice(0, 4)).toEqual(["filename", "size", "sha256", "issues"]);
+  expect(Object.keys(manifest).at(-1)).toBe("files");
+  expect(manifest.file_count).toBe(2);
+});
+it("keeps a built archive that has a blocker and names the blocker", async () => {
+  const { client, runner, home } = await fixture();
+  writeFileSync(join(home, "package.json"), JSON.stringify(npmDoc));
+  const blocked = await tar({
+    "package/package.json": JSON.stringify(npmDoc),
+    "package/index.js": "",
+    "package/test/server.pem": "x",
+  });
+  runner.on("npm", ["pack"], (_cmd, argv) => {
+    writeFileSync(join(argv[2], "sample.tgz"), blocked);
+    return {};
+  });
+  const { result } = await callConfirmed(client, "package_build", { path: home, manager: "npm" });
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("Sensitive file present: test/server.pem");
+  expect(existsSync(result.data.artifacts[0])).toBe(true);
+});
+it("settles a verified Python release and unlocks an abandoned upload only once it is old", async () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+  const wheel = pyWheel();
+  const source = await tar({ "sample-1.0.0/PKG-INFO": pyMetadata });
+  const names = [wheelName, "sample-1.0.0.tar.gz"];
+  let remote: string[] = [];
+  const { ctx, home } = await makeCtx({
+    now,
+    env: { PYPI_TOKEN: "pypi-example" },
+    fetch: async (input) => {
+      const url = String(input);
+      if (url.includes("files.pythonhosted.org"))
+        return new Response(new Uint8Array(url.endsWith("whl") ? wheel : source));
+      if (!remote.length) return jsonResponse(404, {});
+      return jsonResponse(200, {
+        info: npmDoc,
+        urls: remote.map((filename) => ({ filename, url: "https://files.pythonhosted.org/" + filename })),
+      });
+    },
+  });
+  const artifacts = names.map((n) => join(home, n));
+  writeFileSync(artifacts[0], wheel);
+  writeFileSync(artifacts[1], source);
+  const client = await connect(ctx);
+  const args = { path: home, name: "sample", destination: "pypi", account: "alice" };
+  const state = () => release(ctx, "pypi", "sample", "1.0.0");
+  const publish = () => call(client, "pypi_registry", { ...args, action: "publish", artifacts });
+  state().save("publishing", ["0".repeat(64)]);
+  expect((await publish()).text).toContain("Interrupted release has different digests");
+  now.setTime(now.getTime() + 16 * 60000);
+  const replaced = await publish();
+  expect(replaced.data.status).toBe("preview");
+  expect(replaced.text).toContain("replaces that record");
+  remote = [names[0]];
+  await call(client, "pypi_registry", { ...args, action: "verify", artifacts: [artifacts[0]] });
+  expect(state().status).toBe("published");
+  const added = await publish();
+  expect(added.data.status).toBe("preview");
+  expect(added.text).toContain("Partial release");
 });

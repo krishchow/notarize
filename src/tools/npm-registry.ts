@@ -26,8 +26,10 @@ export const npmRegistryTool = defineTool({
     tag: z
       .string()
       .regex(/^[a-zA-Z][\w.-]*$/)
-      .default("latest")
-      .describe("Release dist-tag"),
+      .optional()
+      .describe(
+        "Release dist-tag. Omit to let npm apply latest, which it refuses for a prerelease or a version below the current latest",
+      ),
   },
   handler: (args, ctx, extra) => registryAction(args, ctx, extra, "npm"),
 });

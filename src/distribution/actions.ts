@@ -1,3 +1,4 @@
+import { prerelease } from "semver";
 import { z } from "zod";
 import type { ToolOutput } from "../core/result";
 import { artifactArgs } from "../tools/package-verify";
@@ -56,8 +57,12 @@ export async function registryAction(
   extra: ToolExtra,
   id: RegistryId,
 ): Promise<ToolOutput> {
-  const { name, action, tag = "latest" } = args,
+  const { name, action } = args,
     isNpm = id === "npm";
+  // Without an explicit tag npm applies "latest" itself, and refuses to for a prerelease or for a
+  // version below the current latest. Passing --tag=latest would switch both guards off.
+  const tag = args.tag ?? "latest",
+    tagArgs = args.tag ? ["--tag=" + args.tag] : [];
   if (!isNpm && name.includes("/")) fail("Use a Python project name.");
   const target = args.profile ? profile(ctx, args.profile) : undefined;
   if (target) {
@@ -181,22 +186,34 @@ export async function registryAction(
         ),
     );
   const state = release(ctx, id, name, p.version, target?.endpoint);
+  if (isNpm && !args.tag && ["stage", "publish"].includes(action) && prerelease(p.version))
+    fail("A prerelease needs an explicit tag such as next. tag=latest would make it the default install.");
   const differs =
     action !== "verify" &&
     ["staged", "publishing", "partial"].includes(state.status ?? "") &&
     !!state.hashes?.length &&
     JSON.stringify([...state.hashes].sort()) !== JSON.stringify([...hashes].sort());
+  // An upload recorded as starting long ago that the registry still does not show did not land.
+  const abandoned =
+    state.status === "publishing" && !!state.at && ctx.now().getTime() - Date.parse(state.at) > 15 * 60000;
+  // A comparison that finds every file settles the record, so later additions are not locked out.
+  const settle = (status: string) => {
+    if (status === "published" && !["published", "installation_verified"].includes(state.status ?? ""))
+      state.save("published", hashes, state.stage);
+  };
   const locked = () =>
     fail(
       "Interrupted release has different digests. Restore the complete original artifact set and verify first.",
     );
-  // npm holds one immutable tarball per version, so a record of other bytes is stale once neither the
-  // registry nor the stage list has that version (checked below). Python releases stay locked.
-  if (differs && (target || !isNpm || action === "approve")) locked();
+  // A record of other bytes is stale once the registry does not have that version (checked below).
+  // Public npm also checks the stage list. Python and profile releases, where several files upload
+  // one by one, unlock only after the earlier attempt is clearly abandoned.
+  if (differs && (action === "approve" || ((target || !isNpm) && !abandoned))) locked();
   const reader = target ? await session(ctx, target, name) : undefined;
   const check = () => (reader ? comparePrivate(reader, items) : reconcile(ctx, id, items));
   const compare = async () => {
     const before = await check();
+    settle(before.status);
     const pending = before.status === "not_found" && state.status === "publishing";
     return {
       summary: pending
@@ -209,6 +226,7 @@ export async function registryAction(
   if (action === "verify") return background(ctx, extra.toolName, compare);
   const before = await check();
   if (differs && before.status !== "not_found") locked();
+  settle(before.status);
   if (before.status === "published" || before.status === "mismatch")
     return {
       summary: "Registry comparison " + before.status,
@@ -265,7 +283,7 @@ export async function registryAction(
     name,
     p.version,
     target ? "provider-managed visibility" : "public",
-    isNpm ? tag : "",
+    isNpm ? (args.tag ?? "default dist-tag") : "",
     sid ?? "",
     "as",
     account,
@@ -295,7 +313,7 @@ export async function registryAction(
           : []),
         ...(differs
           ? [
-              "An earlier attempt recorded different digests. The registry and the stage list no longer have this version, so this release replaces that record.",
+              "An earlier attempt recorded different digests. The registry no longer has this version, so this release replaces that record.",
             ]
           : []),
       ],
@@ -321,7 +339,7 @@ export async function registryAction(
           state.save("publishing", hashes, sid);
           let success = true;
           if (isNpm && target)
-            success = await publishNpm(ctx, target, name, dir, paths[0], tag, secret, job.signal);
+            success = await publishNpm(ctx, target, name, dir, paths[0], args.tag, secret, job.signal);
           else if (isNpm) {
             const argv = sid
               ? ["stage", "approve", sid]
@@ -330,7 +348,7 @@ export async function registryAction(
                   "publish",
                   paths[0],
                   "--access=public",
-                  "--tag=" + tag,
+                  ...tagArgs,
                 ];
             let result: any;
             try {

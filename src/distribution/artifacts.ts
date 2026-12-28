@@ -12,6 +12,7 @@ export interface Artifact extends Package {
   filename: string;
   size: number;
   sha256: string;
+  file_count: number;
 }
 export type Snapshot = { manifest: Artifact; bytes: Buffer };
 async function unpack(bytes: Buffer, wheel: boolean, python: boolean) {
@@ -127,7 +128,11 @@ export async function snapshot(path: string, target?: Profile): Promise<Snapshot
       ? pythonProject(path, files, wheel, target)
       : parseProject(path, files.get("package.json")!.toString(), [...files.keys()], false, target);
     for (const [name, data] of files) validateArchiveConfig(name, data, python, p.name, target);
-    return { bytes, manifest: { ...p, filename, size: bytes.length, sha256: digest(bytes) } };
+    // Identity, digest and blockers first and the file list last: a long list must not push them
+    // out of a truncated text result.
+    const { files: list, ...rest } = p;
+    const head = { filename, size: bytes.length, sha256: digest(bytes), issues: p.issues };
+    return { bytes, manifest: { ...head, ...rest, file_count: list.length, files: list } };
   } catch (e) {
     if (e instanceof ToolError && e.message.startsWith("Package distribution:")) throw e;
     fail("Malformed or unsupported package archive.");
@@ -143,7 +148,8 @@ export async function review(paths: string[], target?: Profile) {
     if (total > 256 * 1024 * 1024) fail("Review at most 256 MiB per release batch.");
     const m = item.manifest,
       first = items[0]?.manifest;
-    if (m.issues.length) fail("Resolve artifact blockers with package_inspect before continuing.");
+    if (m.issues.length)
+      fail("Resolve artifact blockers in " + m.filename + ": " + m.issues.join("; ").slice(0, 600) + ".");
     if (
       first &&
       (m.ecosystem === "npm" ||

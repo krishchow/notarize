@@ -4,7 +4,7 @@ import type { ToolContext } from "../tools/types";
 import { materialize, type Snapshot } from "./artifacts";
 import { digest } from "./manifest";
 import { fail, type Identity, indexUrl, normalize, type RegistryId, registries } from "./registry";
-import { command, isolated, temporary } from "./run";
+import { command, isolated, LONG_RUN, temporary } from "./run";
 
 export function install(id: RegistryId, p: Identity) {
   return id === "npm"
@@ -29,7 +29,7 @@ export async function smoke(
     await temporary(async (home) => {
       const [path] = materialize(home, [item]),
         p = item.manifest,
-        opts = isolated(home, home, signal);
+        opts = isolated(home, home, signal, LONG_RUN);
       if (p.ecosystem === "npm") {
         await command(
           ctx,

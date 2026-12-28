@@ -19,12 +19,14 @@ export async function temporary<T>(fn: (dir: string) => Promise<T>, keep = false
     if (!retained) await rm(dir, { recursive: true, force: true });
   }
 }
-export function isolated(home: string, cwd = home, signal?: AbortSignal) {
+/** Builds, installs and uploads: a large artifact on a slow link takes far longer than a lookup. */
+export const LONG_RUN = 30 * 60000;
+export function isolated(home: string, cwd = home, signal?: AbortSignal, timeoutMs = 240000) {
   return {
     replaceEnv: true,
     cwd,
     signal,
-    timeoutMs: 240000,
+    timeoutMs,
     env: {
       HOME: home,
       PATH: process.env.PATH,

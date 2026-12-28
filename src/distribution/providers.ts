@@ -5,7 +5,7 @@ import type { Snapshot } from "./artifacts";
 import { digest } from "./manifest";
 import type { Profile } from "./profiles";
 import { fail, normalize } from "./registry";
-import { isolated, temporary } from "./run";
+import { isolated, LONG_RUN, temporary } from "./run";
 import { get } from "./verification";
 
 type Assets = Map<string, string>;
@@ -35,15 +35,17 @@ export async function session(
     if (!token || !/^gh[ps]_[a-zA-Z0-9_]+$/.test(token))
       fail("Configure a GitHub classic PAT or Actions token for this operation in the profile.");
     let account: string;
+    // GitHub owner and repository names keep their case but compare without it.
+    const same = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
     if (token.startsWith("ghs_")) {
       if (
         !c.repository ||
         ctx.config.env.GITHUB_ACTIONS !== "true" ||
-        ctx.config.env.GITHUB_REPOSITORY !== c.repository
+        !same(ctx.config.env.GITHUB_REPOSITORY, c.repository)
       )
         fail("Actions token requires the profile's workflow repository.");
       const repo = json(await get(ctx, "https://api.github.com/repos/" + c.repository, 1024 * 1024, token));
-      if (repo.full_name !== c.repository || !Number.isSafeInteger(repo.id))
+      if (!same(repo.full_name, c.repository) || !Number.isSafeInteger(repo.id))
         fail("GitHub repository mismatch.");
       account = "Actions " + c.repository + " #" + repo.id;
     } else {
@@ -212,11 +214,11 @@ export async function publishNpm(
   name: string,
   dir: string,
   path: string,
-  tag: string,
+  tag: string | undefined,
   token: string,
   signal: AbortSignal,
 ) {
-  const opts = isolated(dir, dir, signal);
+  const opts = isolated(dir, dir, signal, LONG_RUN);
   const endpoint = target.endpoint;
   const scope = name.startsWith("@") ? name.split("/")[0] + ":registry=" : "";
   writeFileSync(
@@ -237,7 +239,8 @@ export async function publishNpm(
       "--ignore-scripts",
       "--registry=" + endpoint,
       ...(scope ? ["--" + scope + endpoint] : []),
-      "--tag=" + tag,
+      // No --tag unless one was chosen: npm's own default keeps its prerelease and downgrade guards.
+      ...(tag ? ["--tag=" + tag] : []),
     ],
     { ...opts, env: { ...opts.env, REGISTRY_TOKEN: token }, secrets: [token] },
   );

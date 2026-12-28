@@ -300,3 +300,48 @@ it("refuses to mint a token when AWS returns a different repository", async () =
   expect(result.text).toContain("endpoint mismatch");
   expect(f.runner.calls.some((c) => c.args.includes("get-authorization-token"))).toBe(false);
 });
+
+it("accepts a CodeArtifact login URL with credentials and npm's restated default registry", async () => {
+  const { client, home, args } = await fixture();
+  mkdirSync(join(home, ".config/pip"), { recursive: true });
+  writeFileSync(
+    join(home, ".config/pip/pip.conf"),
+    "[global]\nindex-url = https://aws:secretToken@" + base.slice(8) + "pypi/packages/simple/\n",
+  );
+  const py = await call(client, "pypi_registry", {
+    action: "auth_status",
+    path: home,
+    name: "example_kit",
+    profile: "py",
+  });
+  expect(py.isError).toBe(false);
+  expect(py.text).not.toContain("secretToken");
+  const status = { ...args, action: "auth_status", artifacts: undefined };
+  writeFileSync(join(home, ".npmrc"), "registry=https://registry.npmjs.org/\n@example:registry=" + gh + "\n");
+  expect((await call(client, "npm_registry", status)).isError).toBe(false);
+  writeFileSync(join(home, ".npmrc"), "registry=https://private.invalid/\n");
+  expect((await call(client, "npm_registry", status)).text).toContain("conflict");
+});
+it("matches an Actions token to a workflow repository whose owner has capital letters", async () => {
+  const repository = "Example/Kit";
+  const { ctx, home } = await makeCtx({
+    env: { READ: "ghs_workflow", GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: repository },
+    fetch: async (input) => {
+      expect(String(input)).toBe("https://api.github.com/repos/" + repository);
+      return jsonResponse(200, { id: 7, full_name: repository });
+    },
+  });
+  mkdirSync(join(home, ".notarize"), { recursive: true });
+  writeFileSync(
+    join(home, ".notarize", "registries.json"),
+    JSON.stringify({ gh: { ...github, repository } }),
+    { mode: 0o600 },
+  );
+  const r = await call(await connect(ctx), "npm_registry", {
+    action: "auth_status",
+    path: home,
+    name,
+    profile: "gh",
+  });
+  expect(r.data.account).toBe("Actions Example/Kit #7");
+});

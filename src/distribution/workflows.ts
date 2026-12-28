@@ -97,7 +97,8 @@ export function generate(targets: Target[]) {
               setup,
               {
                 run:
-                  'set -- release/*.tgz\ntest "$#" = 1\nnpm ' +
+                  // An explicit ./ path: npm reads a bare release/x.tgz as the GitHub repository release/x.tgz.
+                  'set -- ./release/*.tgz\ntest "$#" = 1\nnpm ' +
                   (t.stage ? "stage " : "") +
                   'publish "$1" --ignore-scripts --access public --registry=https://registry.npmjs.org/',
               },
@@ -158,8 +159,26 @@ export function validate(text: string, targets: Target[] = []) {
     if (!job.needs || /actions\/checkout/.test(body)) issues.push("Separate build and publish jobs");
     if (!/sha256sum (?:--check|-c)/.test(body) || /--ignore-missing/.test(body))
       issues.push("Require complete checksum verification");
-    if (/(?:_TOKEN|password|secrets\.)/.test(body) && !body.includes("github.token"))
-      issues.push("Check for static publishing credentials");
+    // Drop the entries whose value is exactly the workflow token, and the names they define, then
+    // test what is left: one allowed use must not switch the check off for the rest of the job.
+    const workflowToken = /\$\{\{\s*(?:github\.token|secrets\.GITHUB_TOKEN)\s*\}\}/g;
+    const allowed: string[] = [];
+    const scrub = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(scrub);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value).flatMap(([k, v]) => {
+          if (typeof v === "string" && !v.replace(workflowToken, "").trim() && v.trim()) {
+            allowed.push(k);
+            return [];
+          }
+          return [[k, scrub(v)]];
+        }),
+      );
+    };
+    let rest = JSON.stringify(scrub({ workflow: doc.env, job: job.env, steps })).replace(workflowToken, "");
+    for (const k of allowed) rest = rest.replaceAll(k, "");
+    if (/(?:_TOKEN|password|secrets\.)/.test(rest)) issues.push("Check for static publishing credentials");
     const t = targets[count++];
     const pyStep = steps.find((s) => s.uses?.startsWith("pypa/gh-action-pypi-publish@"));
     const pyDestination = pyStep?.with?.["repository-url"] ?? registries.pypi.upload;
@@ -171,6 +190,18 @@ export function validate(text: string, targets: Target[] = []) {
     );
     if (flags.some((v) => v.replace(/^["']|["']$/g, "").replace(/\/$/, "") !== "https://registry.npmjs.org"))
       issues.push("Unsupported npm registry");
+    // npm reads a bare a/b.tgz as the GitHub repository a/b.tgz, so a tarball must be an explicit path.
+    const bare = (arg: string) => !/^[./$~-]/.test(arg) && arg.includes("/");
+    const unsafe = strings(steps).some((run) =>
+      [...run.matchAll(/npm\s+(?:stage\s+)?publish[ \t]+(\S+)/g)].some((m) => {
+        const arg = m[1].replace(/^["']|["']$/g, "");
+        const glob = /^\$\{?\d/.test(arg)
+          ? run.match(/set\s+--\s+(\S+)/)?.[1]?.replace(/^["']/, "")
+          : undefined;
+        return bare(arg) || (glob !== undefined && bare(glob));
+      }),
+    );
+    if (unsafe) issues.push("npm publish needs an explicit ./ path");
     if (!job.if?.includes("github.ref_type") || !job.if.includes("tag"))
       issues.push("Require tag-scoped publication");
     if (!/actions\/download-artifact|gh release download/.test(body))

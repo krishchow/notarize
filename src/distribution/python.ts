@@ -1,7 +1,7 @@
 import { ok } from "../core/exec";
 import type { ToolContext } from "../tools/types";
 import { fail, type RegistryId, registries } from "./registry";
-import { isolated } from "./run";
+import { isolated, LONG_RUN } from "./run";
 export function publisher(
   id: RegistryId,
   project: string,
@@ -32,7 +32,7 @@ export async function upload(
   signal: AbortSignal,
   endpoint?: string,
 ) {
-  const opts = isolated(dir, dir, signal);
+  const opts = isolated(dir, dir, signal, LONG_RUN);
   const uv = tool === "uv";
   const argv = uv
     ? ["publish", "--trusted-publishing", "never", "--publish-url", endpoint ?? registries[id].upload]

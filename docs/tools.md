@@ -114,7 +114,7 @@ auth_status checks login, availability and status query npm, stage uploads for l
 | `demurely_ref` | string |  | Optional Demurely keyring://service/account reference |
 | `action` | `auth_status` \| `availability` \| `status` \| `stage` \| `stages` \| `stage_status` \| `approve` \| `publish` \| `verify` | yes | npm operation |
 | `stage_id` | string |  | Defaults to saved stage for this version |
-| `tag` | string | yes | Release dist-tag |
+| `tag` | string |  | Release dist-tag. Omit to let npm apply latest, which it refuses for a prerelease or a version below the current latest |
 
 ## pypi_registry
 

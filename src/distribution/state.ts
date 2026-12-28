@@ -25,10 +25,13 @@ export function release(
     hashes: saved.hashes as string[] | undefined,
     stage: saved.stage ? stageId(saved.stage) : undefined,
     status: saved.status as string | undefined,
+    /** When the record was last written; absent on records from before it was tracked. */
+    at: saved.at as string | undefined,
     save(status: string, hashes: string[], stage?: string) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const temp = file + "." + randomUUID();
-      writeFileSync(temp, JSON.stringify({ id, name, version, status, hashes, stage }), {
+      const at = ctx.now().toISOString();
+      writeFileSync(temp, JSON.stringify({ id, name, version, status, hashes, stage, at }), {
         mode: 0o600,
         flag: "wx",
       });

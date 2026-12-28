@@ -48,6 +48,17 @@ export function normalize(name: string) {
 export function indexUrl(id: RegistryId) {
   return new URL("/simple/", registries[id].metadata).href;
 }
+/** A configured URL without its credentials: `aws codeartifact login` writes https://aws:<token>@host/... */
+function withoutUserinfo(value: string) {
+  try {
+    const url = new URL(value.trim());
+    url.username = "";
+    url.password = "";
+    return url.href;
+  } catch {
+    return value.trim();
+  }
+}
 export function matchesRoute(value: string, id: RouteId): boolean {
   if (typeof id === "object")
     return [
@@ -55,11 +66,18 @@ export function matchesRoute(value: string, id: RouteId): boolean {
       id.alias,
       id.mirror ? "https://npm.pkg.github.com/" : undefined,
       id.format === "pypi" ? id.endpoint + "simple/" : undefined,
-    ].some((url) => url && url.replace(/\/$/, "") === value.trim().replace(/\/$/, ""));
+    ].some((url) => url && url.replace(/\/$/, "") === withoutUserinfo(value).replace(/\/$/, ""));
   if (id === "python") return matchesRoute(value, "pypi") || matchesRoute(value, "testpypi");
   return [registries[id].upload, npmRoute(id) ? registries.npm.metadata : indexUrl(id)].some(
     (u) => u.replace(/\/$/, "") === value.trim().replace(/\/$/, ""),
   );
+}
+/**
+ * Public Python installs always resolve from pypi.org, whatever the upload destination, so an index
+ * setting may name either public index. Only an upload setting is bound to the selected destination.
+ */
+function installRoute(id: RouteId, upload: boolean): RouteId {
+  return typeof id === "string" && !npmRoute(id) && !upload ? "python" : id;
 }
 export function conflict(): never {
   fail(
@@ -75,20 +93,33 @@ export function checkConfig(text: string, id: RouteId, name: string) {
     if (npmRoute(id)) {
       if (key.endsWith(":registry") && name && !name.toLowerCase().startsWith(key.slice(0, -9) + "/"))
         continue;
-      if (!/^(?:@.+:)?registry$|^npm(publish)?registryserver$/.test(key)) continue;
+      if (!/^(?:@.+:)?registry$|^npm(?:registryserver|publishregistry)$/.test(key)) continue;
+      // Under a profile, restating npm's own default registry routes nothing: it equals having no line.
+      if (
+        typeof id === "object" &&
+        /^(?:registry|npmregistryserver)$/.test(key) &&
+        matchesRoute(m[2].replace(/^["']|["']$/g, ""), "npm")
+      )
+        continue;
     } else if (
       !/^(?:.+\.)?(?:(?:extra-|default-)?index(?:-url)?|publish-url|repository-url|find-links|no-index)$/.test(
         key,
       )
     )
       continue;
-    if (!matchesRoute(m[2].replace(/^["']|["']$/g, ""), id)) conflict();
+    if (
+      !matchesRoute(
+        m[2].replace(/^["']|["']$/g, ""),
+        installRoute(id, /(?:publish|repository)-url$/.test(key)),
+      )
+    )
+      conflict();
   }
   if (!npmRoute(id) && /^\s*\[\[?\s*tool\.(?:uv\.index|poetry\.source|pdm\.source)/m.test(text)) conflict();
 }
 /**
  * pyproject.toml or uv.toml. Declared uv indexes are read entry by entry: every URL must be a public
- * Python index, and one that takes part in default resolution (not `explicit`) must be the selected one.
+ * Python index, and the publish-url of one that is not `explicit` must be the selected destination.
  * `lenient` is for files inside archives, where unparsable TOML falls back to the line check.
  */
 export function checkToml(text: string, id: RouteId, name: string, uvFile = false, lenient = false) {
@@ -104,17 +135,22 @@ export function checkToml(text: string, id: RouteId, name: string, uvFile = fals
   if (uv?.index !== undefined) {
     if (!Array.isArray(uv.index)) conflict();
     for (const entry of uv.index) {
-      const urls = [entry?.url, entry?.["publish-url"]].filter((u) => u !== undefined);
-      const route = entry?.explicit === true && typeof id === "string" ? "python" : id;
+      const publish = entry?.["publish-url"];
+      const upload = entry?.explicit === true ? installRoute(id, false) : id;
       if (
         typeof entry?.url !== "string" ||
-        urls.some((u) => typeof u !== "string" || !matchesRoute(u, route))
+        !matchesRoute(entry.url, installRoute(id, false)) ||
+        (publish !== undefined && (typeof publish !== "string" || !matchesRoute(publish, upload)))
       )
         conflict();
     }
   }
   for (const k of ["index-url", "extra-index-url", "default-index", "publish-url", "find-links"]) {
-    if (uv?.[k] !== undefined && (typeof uv[k] !== "string" || !matchesRoute(uv[k], id))) conflict();
+    if (
+      uv?.[k] !== undefined &&
+      (typeof uv[k] !== "string" || !matchesRoute(uv[k], installRoute(id, k === "publish-url")))
+    )
+      conflict();
   }
   if (
     typeof id === "string" &&
@@ -176,10 +212,17 @@ export function guard(ctx: ToolContext, path: string, id: RouteId, name: string)
       checkFile(kind === "uv" ? "uv.toml" : kind === "twine" ? ".pypirc" : kind, text, id, name);
     } else if (
       npmRoute(id)
-        ? /^(npm_config_.*registry|yarn_npm_.*registry_server)$/i.test(key)
+        ? /^(npm_config_.*registry|yarn_npm_(.*registry_server|publish_registry))$/i.test(key)
         : /^(pip_(.*index.*|find_links)|uv_(.*index.*|publish_url)|twine_repository.*)$/i.test(key)
     ) {
-      if (!matchesRoute(value, id)) conflict();
+      if (
+        typeof id === "object" &&
+        /^(npm_config_registry|yarn_npm_registry_server)$/i.test(key) &&
+        matchesRoute(value, "npm")
+      )
+        continue;
+      if (!matchesRoute(value, installRoute(id, /^(uv_publish_url|twine_repository.*)$/i.test(key))))
+        conflict();
     }
   }
   const dirs = new Set([
