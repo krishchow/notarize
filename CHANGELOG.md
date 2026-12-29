@@ -1,5 +1,15 @@
 # notarize-mcp
 
+## 2.1.0
+
+### Minor Changes
+
+- [#36](https://github.com/krishchow/notarize/pull/36) [`adf38a0`](https://github.com/krishchow/notarize/commit/adf38a006648a5db1158f1e4f1fb9fdfdc231f3b) Thanks [@krishchow](https://github.com/krishchow)! - Add Chrome extension tools — `chrome_extension_inspect`, `chrome_extension_package`, `chrome_extension_install` and `chrome_web_store` — with a `chrome-extension` skill, so an agent can check and package an extension, load it unpacked on a Mac, or upload and publish it through the Chrome Web Store API, and can say up front that a self-signed `.crx` does not install in Chrome on macOS or Windows.
+
+- [#38](https://github.com/krishchow/notarize/pull/38) [`2bbf724`](https://github.com/krishchow/notarize/commit/2bbf724aea149c2489d9a64ca1f247ed6e0c7bc3) Thanks [@krishchow](https://github.com/krishchow)! - Add npm, PyPI and TestPyPI tools and a guide for inspecting packages, verifying installations, recovering staged or partial releases and setting up GitHub trusted publishing.
+
+- [#38](https://github.com/krishchow/notarize/pull/38) [`aef4566`](https://github.com/krishchow/notarize/commit/aef456660f0e2d1d8f45aad54af86c85c665a6be) Thanks [@krishchow](https://github.com/krishchow)! - Publish scoped npm packages to GitHub Packages, publish npm and Python artifacts to AWS CodeArtifact, and verify each destination independently with named registry profiles.
+
 ## 2.0.1
 
 ### Patch Changes
