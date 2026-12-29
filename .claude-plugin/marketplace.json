@@ -7,7 +7,7 @@
     {
       "name": "notarize",
       "source": "./",
-      "description": "Apple signing, notarization, provisioning, entitlements and App Store Connect MCP server + skill."
+      "description": "Ship Apple apps, Chrome extensions and packages"
     }
   ]
 }

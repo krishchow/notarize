@@ -165,6 +165,20 @@ export function registerResources(server: McpServer): void {
       }),
     );
   }
+  const packageSkill = findSkillDir("package-distribution");
+  if (packageSkill) {
+    const uri = "notarize://guides/package-distribution";
+    server.registerResource(
+      "package-distribution",
+      uri,
+      { title: "npm and Python distribution", mimeType: "text/markdown" },
+      async () => ({
+        contents: [
+          { uri, mimeType: "text/markdown", text: readFileSync(join(packageSkill, "SKILL.md"), "utf8") },
+        ],
+      }),
+    );
+  }
   const platformSkill = findSkillDir("apple-platform-context");
   if (platformSkill) {
     for (const guide of guideTopics(platformSkill)) {

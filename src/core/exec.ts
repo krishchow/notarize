@@ -5,6 +5,8 @@ import { formatCommand, redact } from "./redact";
 
 export interface RunOptions {
   cwd?: string;
+  /** Discard the inherited environment and use only env, even when empty. */
+  replaceEnv?: boolean;
   /** Extra environment variables (merged over process.env). */
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
@@ -82,7 +84,7 @@ export class SpawnRunner implements CommandRunner {
 
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: opts.replaceEnv ? (opts.env ?? {}) : { ...process.env, ...opts.env },
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
     });

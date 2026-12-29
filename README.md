@@ -2,13 +2,20 @@
 
 A local **stdio MCP server** plus a **core skill** that take any macOS or iOS app — Xcode, SwiftPM, Electron, Tauri, Flutter, React Native/Expo, or just a prebuilt `.app` / `.dmg` / `.pkg` / `.ipa` — from "I have an app" to a **signed, notarized download**, a **TestFlight build**, or an **App Store submission**, for someone with zero Apple-platform context. It also debugs the hard parts: entitlements, Gatekeeper ("app is damaged"), App Sandbox denials, privacy (TCC) permissions, notarization rejections and ITMS upload errors.
 
-- **44 tools**, most of them covering code signing, certificates, provisioning, entitlements, notarization, Gatekeeper, the App Store Connect API (bundle IDs, capabilities, certificates, devices, profiles, builds, TestFlight, versions, review), Xcode archive/export, uploads and CI generation.
+- **50 tools**, most of them covering code signing, certificates, provisioning, entitlements, notarization, Gatekeeper, the App Store Connect API (bundle IDs, capabilities, certificates, devices, profiles, builds, TestFlight, versions, review), Xcode archive/export, uploads and CI generation.
+- **Package distribution** — inspect npm workspaces, Python projects and release archives, verify clean installations, stage npm uploads and publish to PyPI or TestPyPI. Use [registry profiles](skills/package-distribution/references/private-registries.md) for GitHub Packages (npm) and AWS CodeArtifact (npm and Python). See the [distribution guide](skills/package-distribution/SKILL.md).
 - **Chrome extensions too** (four of those tools): inspect a folder, `.zip` or `.crx`, derive the extension ID, build the Chrome Web Store upload zip or a CRX3, drive the Chrome Web Store API (status, upload, publish), and walk a user through *Load unpacked* on a Mac. They start from the fact that matters: a self-signed `.crx` does not install in Chrome on macOS or Windows, so the routes are unpacked or the Web Store. See [`skills/chrome-extension`](skills/chrome-extension/SKILL.md).
 - **Plan + confirm**: every tool that changes anything returns a preview with exact commands/API calls and a `confirm_token` first; it only executes when called again with that token and identical arguments.
 - **Long operations never block**: notarization, archives, uploads and build processing hand off to background jobs and return a ready-made [Monitor](#long-running-work-notarization-builds) command.
 - **Explains failures**: every codesign / notarytool / stapler / spctl / xcodebuild / altool error is matched against a catalog of known problems with plain-language fixes.
 - **Setup skill** (`skills/setup`, `/notarize:setup`) checks or installs the App Store Connect API key with a zero-dependency script (`node skills/setup/scripts/setup.mjs check` prints JSON), then confirms a project's bundle ID, team and version and registers them with Apple.
 - **Skill** (`skills/apple-distribution`) teaches the agent the mental model, the zero-context workflow, golden rules and a debugging playbook, with references per topic and per framework.
+
+## Publish npm or Python packages
+
+Start with package_inspect and an absolute project directory or archive. It reads metadata without executing build scripts. Ask “Show me exactly what users will download” to review the built files, sizes and SHA-256 digests. Use package_build with npm, pnpm, Yarn, uv or python, then package_verify on the returned paths. Python checks require Twine on PATH. Builds and installations execute code with your local filesystem access.
+
+For a first release use npm_registry stage, or pypi_registry trusted_publisher for the selected Python index. The [release walkthrough](skills/package-distribution/references/first-release.md) covers authentication and interrupted uploads. Use package_ci to preview a separate GitHub workflow. Protect its environments before pushing tags. Private destinations are [future work](docs/private-package-registries-handoff.md).
 
 ## Install
 Each release ships one npm package carrying three plugin surfaces plus the server itself. All need Node ≥ 22.13 on your Mac.

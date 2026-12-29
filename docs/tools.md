@@ -2,10 +2,16 @@
 
 <!-- Generated from src/tools/*.ts by `UPDATE_DOCS=1 pnpm exec vitest run test/docs.test.ts`. Do not edit by hand. -->
 
-44 tools. **Mutating** tools also accept `confirm_token`: the first call returns a preview and changes nothing; repeat the identical call with the token to execute (see [agent-integration.md](agent-integration.md)).
+50 tools. **Mutating** tools also accept `confirm_token`: the first call returns a preview and changes nothing; repeat the identical call with the token to execute (see [agent-integration.md](agent-integration.md)).
 
 | Tool | Kind | Title |
 |---|---|---|
+| [`package_inspect`](#package_inspect) | read-only | Inspect package sources or artifacts |
+| [`package_build`](#package_build) | mutating | Build package artifacts |
+| [`package_verify`](#package_verify) | mutating | Verify a package installation |
+| [`npm_registry`](#npm_registry) | mutating | npm releases |
+| [`pypi_registry`](#pypi_registry) | mutating | Python package releases |
+| [`package_ci`](#package_ci) | mutating | Trusted publishing workflows |
 | [`doctor`](#doctor) | read-only | Check this Mac's signing/notarization readiness |
 | [`apple_platform_context`](#apple_platform_context) | mutating | Apple project and toolchain context |
 | [`apple_docs`](#apple_docs) | mutating | Official Apple documentation with provenance |
@@ -50,6 +56,104 @@
 | [`chrome_extension_package`](#chrome_extension_package) | mutating | Build a Chrome Web Store zip or a CRX3, or generate an extension key |
 | [`chrome_extension_install`](#chrome_extension_install) | mutating | Guide loading an unpacked extension into Chrome on this Mac |
 | [`chrome_web_store`](#chrome_web_store) | mutating | Chrome Web Store API: item status, upload a package, publish |
+
+## package_inspect
+
+**Inspect package sources or artifacts** — read-only
+
+Discover npm workspaces and Python projects recursively or read one .tgz, .whl or .tar.gz. No project code runs. Source trees report a file count and up to 100 candidate files per project; archives show exact contents.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Project root or archive (absolute, or ~/...) |
+
+## package_build
+
+**Build package artifacts** — mutating (preview → confirm_token)
+
+Run the selected package manager and inspect a fresh output directory. Python builds require twine check --strict. May execute project code.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Single package directory (absolute, or ~/...) |
+| `manager` | `npm` \| `pnpm` \| `yarn` \| `yarn-classic` \| `uv` \| `python` | yes | Pack tool or Python build frontend |
+| `build_script` | boolean | yes | Run the npm-family build script before packing |
+
+## package_verify
+
+**Verify a package installation** — mutating (preview → confirm_token)
+
+Install each reviewed archive in a fresh environment, check imports and executables, optionally compare registry digests first. Public Python checks install dependencies from pypi.org, never TestPyPI. Executes untrusted code with host access.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Source directory for routing checks (absolute, or ~/...) |
+| `artifacts` | string[] | yes | Absolute paths of reviewed artifacts for one release |
+| `destination` | `npm` \| `pypi` \| `testpypi` |  | Select a public destination or supply profile for offline dependency-free checks |
+| `published` | boolean | yes | Require matching registry SHA-256 digests |
+| `imports` | string[] | yes | Override default import names |
+
+## npm_registry
+
+**npm releases** — mutating (preview → confirm_token)
+
+auth_status checks login, availability and status query npm, stage uploads for later approval, stages lists candidates, stage_status resumes an ID, approve verifies staged bytes then requests publication, publish releases directly, verify compares published bytes. For public npm prefer stage. A profile selects GitHub Packages or CodeArtifact with direct publishing only.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Package source directory to check before any registry query (absolute, or ~/...) |
+| `name` | string | yes | Package name |
+| `version` | string |  | Exact version for status or stage recovery |
+| `artifacts` | string[] |  | Absolute paths of reviewed artifacts for one release |
+| `sha256` | string[] |  | Expected reviewed digests in artifact order. Pass these when resuming or auto-confirming. |
+| `token_env` | string |  | Token environment variable name only. Defaults to NPM_TOKEN, PYPI_TOKEN or TESTPYPI_TOKEN |
+| `demurely_ref` | string |  | Optional Demurely keyring://service/account reference |
+| `action` | `auth_status` \| `availability` \| `status` \| `stage` \| `stages` \| `stage_status` \| `approve` \| `publish` \| `verify` | yes | npm operation |
+| `stage_id` | string |  | Defaults to saved stage for this version |
+| `tag` | string |  | Release dist-tag. Omit to let npm apply latest, which it refuses for a prerelease or a version below the current latest |
+
+## pypi_registry
+
+**Python package releases** — mutating (preview → confirm_token)
+
+auth_status checks token presence, availability and status query project records, validate runs strict Twine checks, trusted_publisher prepares GitHub settings, publish uploads missing files, verify compares SHA-256 digests. Use a profile for AWS CodeArtifact.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `profile` | string |  | Named profile in ~/.notarize/registries.json. Required for GitHub Packages or AWS CodeArtifact. Never pass credentials. |
+| `path` | string | yes | Package source directory to check before any registry query (absolute, or ~/...) |
+| `name` | string | yes | Package name |
+| `version` | string |  | Exact version for status or stage recovery |
+| `artifacts` | string[] |  | Absolute paths of reviewed artifacts for one release |
+| `sha256` | string[] |  | Expected reviewed digests in artifact order. Pass these when resuming or auto-confirming. |
+| `token_env` | string |  | Token environment variable name only. Defaults to NPM_TOKEN, PYPI_TOKEN or TESTPYPI_TOKEN |
+| `demurely_ref` | string |  | Optional Demurely keyring://service/account reference |
+| `action` | `auth_status` \| `availability` \| `status` \| `validate` \| `trusted_publisher` \| `publish` \| `verify` | yes | Python operation |
+| `destination` | `pypi` \| `testpypi` |  | For public releases choose PyPI or TestPyPI. For CodeArtifact pass profile instead. |
+| `account` | string |  | Locally verified PyPI token owner label |
+| `uploader` | `uv` \| `twine` | yes | Local publishing client |
+| `repository` | string |  | GitHub owner/repo |
+| `workflow` | string |  | Workflow filename, default publish.yml |
+| `environment` | string |  | GitHub environment, defaults to destination |
+
+## package_ci
+
+**Trusted publishing workflows** — mutating (preview → confirm_token)
+
+For public registries only. Inspect or validate a GitHub workflow, generate a preview, write a new file without replacing existing conventions, or separately dispatch a matching remote workflow on a tag. Configure protected environment reviewers on GitHub.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | `inspect` \| `validate` \| `generate` \| `write` \| `dispatch` | yes | Workflow operation |
+| `path` | string | yes | Repository directory (absolute, or ~/...) |
+| `workflow` | string | yes | Workflow filename |
+| `targets` | object[] | yes | One target per package and destination |
+| `repository` | string |  | Explicit GitHub owner/repo for dispatch |
+| `tag` | string |  | Existing release tag for dispatch |
 
 ## doctor
 

@@ -32,6 +32,19 @@ export interface KnownError {
 
 export const ERROR_CATALOG: KnownError[] = [
   {
+    id: "package-distribution",
+    source: "packaging",
+    pattern: /Package distribution:|invalid-publisher|EOTP\b/i,
+    title: "Check package distribution settings",
+    explanation: "A package, registry, authentication or release verification check failed.",
+    fix: [
+      "Inspect package metadata and registry routing locally before querying public services.",
+      "Check auth_status and trusted publisher identity. Complete 2FA privately.",
+      "Compare original digests with verify before retrying an interrupted upload.",
+    ],
+    tool: "package_inspect",
+  },
+  {
     id: "tf-feedback-state",
     source: "upload",
     pattern: /TestFlight feedback:/,

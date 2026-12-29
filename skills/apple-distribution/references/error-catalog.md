@@ -4,6 +4,31 @@
 
 Tool results run every failure through this catalog automatically; this page is for reading ahead.
 
+## packaging
+
+### Check package distribution settings
+
+Matches: `Package distribution:|invalid-publisher|EOTP\b`
+
+A package, registry, authentication or release verification check failed.
+
+- Inspect package metadata and registry routing locally before querying public services.
+- Check auth_status and trusted publisher identity. Complete 2FA privately.
+- Compare original digests with verify before retrying an interrupted upload.
+- Tool: `package_inspect`
+
+### DMG styling needs Automation permission for Finder
+
+Matches: `Not authorized to send Apple events to Finder|errAEEventNotPermitted|execution error:.*\(-1743\)`
+
+create-dmg, appdmg and similar tools lay out the DMG window by scripting Finder with AppleScript. macOS blocks that until the calling app (Terminal, iTerm, the IDE or the agent's host) is allowed to control Finder; on CI, over SSH or in a headless session nobody can grant it, so the step hangs or fails. The DMG itself is fine to notarize without the layout.
+
+- Local: System Settings → Privacy & Security → Automation → allow the terminal to control Finder, then rerun
+- Headless/CI: build the styled DMG without Finder: package action=dmg background=<png> icon_positions={...} (uses dmgbuild, which writes .DS_Store directly)
+- Or ship a plain DMG: package action=dmg, or create-dmg --skip-jenkins
+- Tool: `package dmg`
+
+
 ## upload
 
 ### TestFlight feedback request or cached state needs attention
@@ -390,20 +415,6 @@ The signing certificate has expired. Builds signed with a timestamp before expir
 
 - Create a replacement certificate and remove the expired one from the keychain
 - Tool: `asc_certificates`
-
-
-## packaging
-
-### DMG styling needs Automation permission for Finder
-
-Matches: `Not authorized to send Apple events to Finder|errAEEventNotPermitted|execution error:.*\(-1743\)`
-
-create-dmg, appdmg and similar tools lay out the DMG window by scripting Finder with AppleScript. macOS blocks that until the calling app (Terminal, iTerm, the IDE or the agent's host) is allowed to control Finder; on CI, over SSH or in a headless session nobody can grant it, so the step hangs or fails. The DMG itself is fine to notarize without the layout.
-
-- Local: System Settings → Privacy & Security → Automation → allow the terminal to control Finder, then rerun
-- Headless/CI: build the styled DMG without Finder: package action=dmg background=<png> icon_positions={...} (uses dmgbuild, which writes .DS_Store directly)
-- Or ship a plain DMG: package action=dmg, or create-dmg --skip-jenkins
-- Tool: `package dmg`
 
 
 ## notarization

@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "mcp__notarize__package_inspect",
       "mcp__notarize__doctor",
       "mcp__notarize__detect_project",
       "mcp__notarize__distribution_checklist",

@@ -141,3 +141,24 @@ Tool definitions have a substantial context cost. Prefer clients that defer tool
 Use the `apple-platform-context` skill or `notarize://guides/apple-platform-context` for new OS and hardware integrations. `apple_platform_context inspect` reads toolchain/project facts; `snapshot`, `apple_docs fetch`, and `apple_feature_context record` use the normal confirmation contract to save evidence. Documentation requests go directly to `developer.apple.com` without Apple account credentials; allow this host in restricted networks. Fetch is exact-page retrieval with bounded DocC JSON/Markdown parsing, not an exhaustive search service. Other connected MCP servers remain tools of the host agent.
 
 Private state lives in `<jobs state directory>/apple-platform-context/`, honoring `NOTARIZE_MCP_STATE_DIR`. It holds project snapshots, source documents/revisions, and investigations; it persists until manually removed. Offline reads expose timestamps and hashes. Refresh failure preserves cached evidence. Re-inspect project context after toolchain or build-setting changes; cached fingerprints do not monitor project files. Comparison against documentation availability never certifies compilation, physical-device behavior, or beta release status.
+
+## Package distribution
+
+Read notarize://guides/package-distribution first. Pass absolute paths. Source inspection reads manifests, configuration and filenames without invoking the project. The exact file list comes from inspecting a built archive. Use the package directory as path on registry calls even when artifacts are outside the repository. Keep the full artifact list for reconciliation.
+
+| Tool | Typical inputs |
+|---|---|
+| package_inspect | path to a tree or a single archive |
+| package_build | path, manager, optional build_script |
+| package_verify | path, artifacts, destination, optional imports, published=true after release |
+| npm_registry | action, path, name, artifacts, tag, optional stage_id |
+| pypi_registry | action, path, name, destination, artifacts, account and uploader for local publication |
+| package_ci | action, path, workflow, targets, repository and tag for dispatch |
+
+For GitHub Packages (npm) or AWS CodeArtifact (npm and Python), pass a named [profile](../skills/package-distribution/references/private-registries.md) instead of destination, account or token arguments. The server contacts api.github.com and npm.pkg.github.com for GitHub or uses AWS CLI for STS, CodeArtifact endpoint discovery and asset checksums. Each publish preview binds the profile revision and identities. The AWS upload token is minted at execution. Private profiles reject staging and trusted publisher setup. package_ci generates public workflows only.
+
+For public packages the server checks routing before lookup. Supply all relevant environment overrides to your MCP host. A host that filters out index settings can hide conflicts. The server uses registry.npmjs.org, pypi.org or test.pypi.org for metadata, the corresponding upload endpoints, and only the selected npm or Python file origin for verification. Registry fetches reject redirects, except the single hop GitHub Packages makes from a tarball download to its file store, which is requested without credentials. GitHub dispatch uses authenticated gh. Dependency installers can contact additional sources declared by the project.
+
+For public packages use token_env for a variable name or demurely_ref for a keyring://service/account reference. Keep raw secrets and challenge URLs out of chat. Builds and smoke tests run with a replacement environment and temporary HOME. They are not sandboxes. Only run trusted code. Certificate bundle variables such as NODE_EXTRA_CA_CERTS and SSL_CERT_FILE pass through to subprocesses; proxy variables do not. Successful builds leave temporary artifacts for review. Archive inspection is bounded to 128 MiB per archive and 20,000 files. Keep a copy of the reviewed bytes outside temporary storage for later recovery.
+
+Preview stage, approve, publish, workflow creation and dispatch independently. The safe policy requires confirmation for each. Changing artifacts, account, public credential, tag or destination invalidates publication approval. A Python account label must be verified by the operator. Granting the all policy or explicitly listing these actions permits unattended publication. Background jobs use the existing Monitor protocol. Sanitized release records in the jobs directory's releases subdirectory retain stage IDs and digests. After restart query status and verify before a retry. Existing workflows are never overwritten. Validation is a static review and cannot attest to GitHub environment protections or registry trust settings.

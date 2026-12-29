@@ -2,7 +2,7 @@
   "$schema": "./node_modules/agentdist/schema/agentdist.schema.json",
   "engine": "v1",
   "name": "notarize",
-  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped.",
+  "description": "Apple code signing, notarization, certificates, provisioning profiles, entitlements, Gatekeeper/sandbox/TCC debugging, TestFlight and App Store Connect — an MCP server plus a core skill that takes any macOS or iOS app from zero to shipped. Includes Chrome extensions, npm, PyPI, TestPyPI, GitHub Packages and AWS CodeArtifact.",
   "skills": "./skills",
   "mcpServers": {
     "notarize": {
@@ -28,7 +28,24 @@
         "NOTARIZE_MCP_AUTO_CONFIRM",
         "NOTARIZE_MCP_FEEDBACK_ENDPOINT",
         "MCP_FEEDBACK_ENDPOINT",
-        "MCP_FEEDBACK_DISABLED"
+        "MCP_FEEDBACK_DISABLED",
+        "NPM_TOKEN",
+        "PYPI_TOKEN",
+        "TESTPYPI_TOKEN",
+        "NOTARIZE_GITHUB_PACKAGES_READ",
+        "NOTARIZE_GITHUB_PACKAGES_WRITE",
+        "GITHUB_REPOSITORY",
+        "GITHUB_ACTIONS",
+        "AWS_PROFILE",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "UV_INDEX",
+        "UV_DEFAULT_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "NPM_CONFIG_REGISTRY",
+        "TWINE_REPOSITORY_URL",
+        "UV_PUBLISH_URL"
       ],
       "startupTimeoutSec": 60,
       "toolTimeoutSec": 300
@@ -69,8 +86,8 @@
   "onboardingSkill": "setup",
   "listing": {
     "displayName": "notarize",
-    "shortDescription": "Sign, notarize and ship Apple apps",
-    "longDescription": "Takes a macOS or iOS app from \"I have an app\" to a signed, notarized download, a TestFlight build or an App Store submission, for someone with zero Apple-platform context. Covers Xcode, SwiftPM, Electron, Tauri, Flutter, React Native/Expo and prebuilt .app/.dmg/.pkg/.ipa artifacts, and debugs the hard parts: entitlements, Gatekeeper (\"app is damaged\"), App Sandbox denials, TCC privacy permissions, notarization rejections and ITMS upload errors. Every action that changes anything returns a preview and a confirm token first, and long operations hand off to background jobs instead of blocking.",
+    "shortDescription": "Ship Apple apps, Chrome extensions and packages",
+    "longDescription": "Takes a macOS or iOS app from \"I have an app\" to a signed, notarized download, a TestFlight build or an App Store submission, for someone with zero Apple-platform context. Covers Xcode, SwiftPM, Electron, Tauri, Flutter, React Native/Expo and prebuilt .app/.dmg/.pkg/.ipa artifacts, and debugs the hard parts: entitlements, Gatekeeper (\"app is damaged\"), App Sandbox denials, TCC privacy permissions, notarization rejections and ITMS upload errors. Every action that changes anything returns a preview and a confirm token first, and long operations hand off to background jobs instead of blocking. Inspect, build, publish and verify npm and Python packages locally or through GitHub trusted publishing.",
     "category": "Developer Tools",
     "keywords": [
       "apple",
@@ -80,12 +97,16 @@
       "notarization",
       "app-store-connect",
       "testflight",
-      "mcp"
+      "mcp",
+      "npm",
+      "pypi",
+      "python",
+      "chrome"
     ],
     "defaultPrompts": [
       "Notarize my Mac app and staple the ticket",
       "Debug why macOS says my app is damaged",
-      "Set up my App Store Connect API key"
+      "Review my npm and Python release artifacts"
     ],
     "brandColor": "#1D1D1F",
     "author": {
@@ -98,14 +119,14 @@
   "pack": {
     "claude-plugin": {
       "marketplace": {
-        "description": "Apple signing, notarization, provisioning, entitlements and App Store Connect MCP server + skill."
+        "description": "Ship Apple apps, Chrome extensions and packages"
       }
     },
     "codex-plugin": {
       "mcpFile": "codex.mcp.json",
       "capabilities": ["Read", "Write"],
       "marketplace": {
-        "pluginDisplayName": "notarize — Apple signing, notarization & App Store Connect",
+        "pluginDisplayName": "notarize — Ship Apple apps, Chrome extensions and packages",
         "policy": {
           "installation": "AVAILABLE",
           "authentication": "ON_INSTALL"

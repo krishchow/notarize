@@ -68,3 +68,13 @@ These still need confirming against a real account:
 - The App Store minimum-Xcode table in `src/knowledge/sdk-requirements.ts`.
 
 In CI, the `live` job (manual dispatch with `live: true`) uses the `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY` and optional `NOTARIZE_LIVE_NOTARIZE` secrets.
+
+### Public distribution reference
+
+Use a trusted Demurely 0.1.0 checkout with the release archives and SHA256SUMS under dist, installed TypeScript dependencies, npm with stage support, Python with venv, uv and Twine. Run the following command locally.
+
+~~~sh
+DEMURELY_RELEASE_ROOT=/absolute/path/to/demurely pnpm exec vitest run --config vitest.live.config.ts test/live/distribution.live.test.ts
+~~~
+
+This opt-in test reads public registry records, compares all three downloads to the release checksums, runs imports and executable help in temporary installations, inspects the existing workflow and rebuilds disposable source copies. It does not publish, dispatch or require registry credentials.

@@ -26,8 +26,14 @@ import { gatekeeperTool, quarantineTool } from "./gatekeeper";
 import { inspectBinaryTool, inspectCodeSignatureTool, signingIdentitiesTool } from "./inspect";
 import { keychainTool } from "./keychain";
 import { notarizeAndStapleTool, notaryTool, stapleTool } from "./notary";
+import { npmRegistryTool } from "./npm-registry";
 import { packageTool } from "./package";
+import { packageBuildTool } from "./package-build";
+import { packageCiTool } from "./package-ci";
+import { packageInspectTool } from "./package-inspect";
+import { packageVerifyTool } from "./package-verify";
 import { provisioningProfilesTool } from "./provisioning";
+import { pypiRegistryTool } from "./pypi-registry";
 import { resignTool, signTool } from "./signing";
 import { appStoreTool, testflightTool } from "./store";
 import { testflightFeedbackTool } from "./testflight-feedback";
@@ -36,6 +42,12 @@ import { uploadBuildTool } from "./upload";
 import { xcodeTool } from "./xcode";
 
 export const allTools: ToolDef<any>[] = [
+  packageInspectTool,
+  packageBuildTool,
+  packageVerifyTool,
+  npmRegistryTool,
+  pypiRegistryTool,
+  packageCiTool,
   // discovery & diagnostics
   doctorTool,
   applePlatformContextTool,

@@ -137,6 +137,7 @@ describe("knowledge base consistency", () => {
 
   it("matches Chrome extension and Chrome Web Store failures", () => {
     const cases: [string, string][] = [
+      ["invalid-publisher: valid token, but no corresponding publisher", "package-distribution"],
       ["Failed to load extension\nError: Manifest file is missing or unreadable", "chrome-manifest-missing"],
       [
         "Manifest is not valid JSON. Line: 12, column: 3, Trailing comma not allowed.",

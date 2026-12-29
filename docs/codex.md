@@ -62,6 +62,7 @@ all:
 | Name | Used for |
 |---|---|
 | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, `ASC_PRIVATE_KEY_PATH` | The App Store Connect API key |
+| `NOTARIZE_GITHUB_PACKAGES_READ`, `NOTARIZE_GITHUB_PACKAGES_WRITE`, `GITHUB_ACTIONS`, `GITHUB_REPOSITORY`, `AWS_PROFILE` | [Registry profiles](../skills/package-distribution/references/private-registries.md). Add custom credential variable names to the host allowlist if needed. Prefer named AWS CLI profiles locally. |
 | `ASC_PROFILE` | Which saved credential profile to use |
 | `NOTARY_KEYCHAIN_PROFILE` | A `notarytool store-credentials` profile, for scripts and CI |
 | `CWS_PROFILE`, `CWS_PUBLISHER_ID`, `CWS_ITEM_ID`, `CWS_SERVICE_ACCOUNT_KEY_PATH`, `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` | Chrome Web Store API access for `chrome_web_store`. A profile that names other variables for the OAuth values needs those names added here too |
